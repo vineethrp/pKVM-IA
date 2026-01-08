@@ -6,7 +6,11 @@
 #include <asm/kvm_pkvm.h>
 #include "pkvm_constants.h"
 
+/* Kernel command-line parameter */
 bool __read_mostly enable_pkvm;
+
+/* Flag denoting pKVM successfully initialized */
+DEFINE_STATIC_KEY_FALSE(pkvm_enabled_key);
 
 phys_addr_t pkvm_mem_base;
 phys_addr_t pkvm_mem_size;
