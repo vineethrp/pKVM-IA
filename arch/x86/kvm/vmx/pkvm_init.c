@@ -1605,6 +1605,7 @@ int __init vmx_pkvm_init(void)
 	ret = pkvm_hyp_init();
 	if (ret)
 		panic("pkvm failed to initialize hypervisor, error %d\n", ret);
+	static_branch_enable(&pkvm_enabled_key);
 
 	pkvm_init_debugfs();
 
