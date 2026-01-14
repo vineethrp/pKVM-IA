@@ -534,7 +534,11 @@ enum {
 #define VTD_FLAG_IRQ_REMAP_PRE_ENABLED	(1 << 1)
 #define VTD_FLAG_SVM_CAPABLE		(1 << 2)
 
+#ifdef __PKVM_HYP__
+#define sm_supported(iommu)	((iommu)->scalable_mode)
+#else
 #define sm_supported(iommu)	(intel_iommu_sm && ecap_smts((iommu)->ecap))
+#endif
 #define pasid_supported(iommu)	(sm_supported(iommu) &&			\
 				 ecap_pasid((iommu)->ecap))
 /* pKVM doesn't yet support dirty tracking, nested and PRS */
@@ -760,13 +764,16 @@ struct intel_iommu {
 	u64 ecap;
 	u32 vgsts; /* Virtual GSTS register */
 	u64 viqa; /* Virtual IQA register */
+	u64 vrta; /* Virtual RTA register */
 	u16 segment;
+	bool scalable_mode;
 	int seq_id; /* sequence id of the iommu */
 	int agaw; /* agaw of this iommu */
 	int msagaw; /* max sagaw of this iommu */
 	struct q_inval _qi; /* Queued invalidation info */
 	struct q_inval *qi; /* Pointer to _qi. Enables host code re-use */
 	struct iommu_flush flush;
+	struct root_entry *root_entry;
 	pkvm_spinlock_t lock;
 };
 #endif

@@ -23,7 +23,7 @@ unsigned int iommu_pglvl_mask;
 /* GCMD oneshot bits where unsetting the bit doesn't have an effect */
 #define DMAR_GCMD_ONESHOT	(DMA_GCMD_SRTP | DMA_GCMD_SIRTP)
 /* Mask of bits the host is allowed to access directly (passed through to hardware) */
-#define DMAR_GCMD_DIRECT	(DMA_GCMD_TE | DMA_GCMD_IRE | DMA_GCMD_CFI | DMAR_GCMD_ONESHOT)
+#define DMAR_GCMD_DIRECT	(DMA_GCMD_TE | DMA_GCMD_IRE | DMA_GCMD_CFI | DMA_GCMD_SIRTP)
 /* Mask of bits supported by pKVM */
 #define DMAR_GCMD_SUPPORTED_BITS	(DMAR_GSTS_EN_BITS | DMAR_GCMD_ONESHOT)
 
@@ -182,6 +182,50 @@ static int handle_gcmd_qie(struct intel_iommu *iommu, bool enable)
 	return ret;
 }
 
+static void set_root_table(struct intel_iommu *iommu)
+{
+	writeq(iommu->vrta, iommu->reg + DMAR_RTADDR_REG);
+	handle_gcmd_direct(iommu, DMA_GCMD_SRTP, true);
+
+	if (cap_esrtps(iommu->cap))
+		return;
+
+	iommu->flush.flush_context(iommu, 0, 0, 0, DMA_CCMD_GLOBAL_INVL);
+	if (sm_supported(iommu))
+		qi_flush_pasid_cache(iommu, 0, QI_PC_GLOBAL, 0);
+	iommu->flush.flush_iotlb(iommu, 0, 0, 0, DMA_TLB_GLOBAL_FLUSH);
+}
+
+static int handle_gcmd_srtp(struct intel_iommu *iommu)
+{
+	u32 gsts = readl(iommu->reg + DMAR_GSTS_REG);
+
+	if (WARN_ON(gsts != iommu->vgsts))
+		iommu->vgsts = gsts;
+
+	if (!iommu->vrta) {
+		pkvm_warn("iommu%d: host RTADDR_REG not set\n", iommu->seq_id);
+		return -EINVAL;
+	} else if (iommu->vgsts & DMA_GSTS_TES) {
+		pkvm_warn("iommu%d: SRTP not allowed after TE\n", iommu->seq_id);
+		return -EBUSY;
+	} else if (iommu->root_entry) {
+		pkvm_warn("iommu%d: SRTP allowed only once\n", iommu->seq_id);
+		return -EBUSY;
+	} else if (!cap_esrtps(iommu->cap) && !iommu->qi) {
+		pkvm_warn("iommu%d: QI is required but not initialized yet\n", iommu->seq_id);
+		return -EINVAL;
+	}
+
+	/* Root-table ownership is established by a later patch. */
+	set_root_table(iommu);
+
+	iommu->root_entry = pkvm_host_gpa_to_virt(iommu->vrta & VTD_PAGE_MASK);
+
+	pkvm_dbg("iommu%d Set Root Table(%llx)!\n", iommu->seq_id, iommu->vrta);
+	return 0;
+}
+
 static int handle_global_cmd(struct intel_iommu *iommu, u32 val)
 {
 	u32 changed = (iommu->vgsts & DMAR_GSTS_EN_BITS) ^ val;
@@ -207,10 +251,8 @@ static int handle_global_cmd(struct intel_iommu *iommu, u32 val)
 	if (changed & DMA_GCMD_QIE)
 		return handle_gcmd_qie(iommu, !!(val & changed));
 
-	/*
-	 * Check if the bits are allowed to be directly accessible by the host
-	 * and passthrough if so.
-	 */
+	if (changed & DMA_GCMD_SRTP)
+		return handle_gcmd_srtp(iommu);
 	if (changed & ~DMAR_GCMD_DIRECT) {
 		pkvm_warn("iommu%d: direct access of GCMD bit: %x(set=%d) not allowed\n",
 			  iommu->seq_id, changed, !!(val & changed));
@@ -244,6 +286,12 @@ int pkvm_iommu_mmio_read(u64 phys, int len, u64 *val)
 		break;
 	case DMAR_IQA_REG:
 		*val = iommu->viqa;
+		break;
+	case DMAR_RTADDR_REG:
+		*val = iommu->vrta;
+		break;
+	case DMAR_GSTS_REG:
+		*val = iommu->vgsts;
 		break;
 	default:
 		/* Registers not emulated by pKVM pass through to hardware. */
@@ -293,6 +341,23 @@ int pkvm_iommu_mmio_write(u64 phys, int len, u64 val)
 			pkvm_err("iommu%d: write to IQT not allowed!\n",
 				 iommu->seq_id);
 			ret = -EPERM;
+		}
+		break;
+	case DMAR_RTADDR_REG:
+		if (sm_supported(iommu) != !!(val & DMA_RTADDR_SMT)) {
+			pkvm_err("iommu%d: RTA scalable-mode mismatch\n",
+				 iommu->seq_id);
+			ret = -EINVAL;
+		} else if (val & ~VTD_PAGE_MASK & ~DMA_RTADDR_SMT) {
+			pkvm_err("iommu%d: invalid RTA value %#llx\n",
+				 iommu->seq_id, val);
+			ret = -EINVAL;
+		} else if (iommu->vgsts & DMA_GSTS_TES) {
+			pkvm_err("iommu%d: Setting RTA after Translation enabled!\n",
+				 iommu->seq_id);
+			ret = -EBUSY;
+		} else {
+			iommu->vrta = val;
 		}
 		break;
 	default:
@@ -367,6 +432,7 @@ int __init pkvm_prepare_iommus(const struct intel_iommu_info *infos,
 		iommu->cap = info->cap;
 		iommu->ecap = info->ecap;
 		iommu->segment = info->segment;
+		iommu->scalable_mode = info->scalable_mode;
 		iommu->seq_id = info->seq_id;
 		iommu->agaw = info->agaw;
 		iommu->msagaw = info->msagaw;
