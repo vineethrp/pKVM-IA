@@ -27,6 +27,12 @@
 
 void intel_svm_check(struct intel_iommu *iommu)
 {
+	if (pkvm_enabled()) {
+		pr_info("%s SVM disabled, running virtualized in pKVM hypervisor\n",
+			iommu->name);
+		return;
+	}
+
 	if (!pasid_supported(iommu) || !ecap_smpwc(iommu->ecap))
 		return;
 
