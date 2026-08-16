@@ -65,6 +65,8 @@ $(obj)/kvm-asm-offsets.s: $(src)/$(kvm)/kvm-asm-offsets.c FORCE
 $(obj)/kvm-asm-offsets.h: $(obj)/kvm-asm-offsets.s FORCE
 	$(call filechk,offsets,__KVM_ASM_OFFSETS_H__)
 
+include $(srctree)/drivers/iommu/intel/pkvm/Makefile.pkvm
+
 pkvm-obj 			:= $(patsubst %.o,%.pkvm.o,$(pkvm-hyp-y))
 obj-$(CONFIG_PKVM_X86)		+= pkvm.o
 
