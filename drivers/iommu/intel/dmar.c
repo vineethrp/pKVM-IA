@@ -977,6 +977,11 @@ static bool dmar_required(void)
 	return false;
 }
 
+static int __init intel_iommu_init_nop(void)
+{
+	return 0;
+}
+
 void __init detect_intel_iommu(void)
 {
 	struct dmar_res_callback validate_drhd_cb = {
@@ -1011,7 +1016,9 @@ void __init detect_intel_iommu(void)
 		pci_request_acs();
 	}
 
-	x86_init.iommu.iommu_init = intel_iommu_init;
+	/* With pKVM, vmx_pkvm_init() initializes the IOMMU after deprivilege. */
+	x86_init.iommu.iommu_init = enable_pkvm ? intel_iommu_init_nop :
+						  intel_iommu_init;
 	x86_platform.iommu_shutdown = intel_iommu_shutdown;
 
 out:

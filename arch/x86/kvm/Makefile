@@ -49,6 +49,9 @@ obj-$(CONFIG_PKVM_X86)	+= pkvm.o pkvm_debugfs.o pkvm/
 
 pkvm-intel-y		+= vmx/pkvm_init.o vmx/pkvm_host.o
 
+ccflags-$(CONFIG_PKVM_INTEL) += -I $(srctree)/drivers/iommu/intel
+pkvm-intel-y		+= ../../../drivers/iommu/intel/pkvm_iommu.o
+
 $(obj)/pkvm.o: $(obj)/pkvm_constants.h
 $(obj)/vmx/pkvm_host.o: $(obj)/pkvm_constants.h
 
