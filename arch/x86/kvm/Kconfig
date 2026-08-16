@@ -132,6 +132,7 @@ config PKVM_X86
 config PKVM_INTEL
 	bool "pKVM for Intel processors support"
 	depends on PKVM_X86 && KVM_INTEL=y
+	depends on INTEL_IOMMU
 	help
 	  Provides support for pKVM on Intel processors.
 

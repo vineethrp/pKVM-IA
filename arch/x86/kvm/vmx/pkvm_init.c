@@ -11,6 +11,7 @@
 #include <asm/setup.h>
 #include <asm/virt.h>
 #include "vmx.h"
+#include "pkvm_iommu.h"
 
 #define PKVM_HOST_KVM_VMX_PAGES		(PAGE_ALIGN(sizeof(struct kvm_vmx)) >> PAGE_SHIFT)
 #define PKVM_HOST_KVM_EXTRA_PAGES	2 /* io_bitmap */
@@ -1594,6 +1595,10 @@ int __init vmx_pkvm_init(void)
 		pr_cont("reboot with kvm-intel.pkvm_relax_cpu_bugs=false\n");
 	}
 
+	ret = pkvm_host_prepare_iommu();
+	if (ret)
+		goto out;
+
 	pkvm_sym(init_ops) = pkvm_sym(pkvm_vmx_init_ops);
 
 	pkvm_ramoops_init();
@@ -1606,6 +1611,10 @@ int __init vmx_pkvm_init(void)
 	if (ret)
 		panic("pkvm failed to initialize hypervisor, error %d\n", ret);
 	static_branch_enable(&pkvm_enabled_key);
+
+	ret = pkvm_host_init_iommu();
+	if (ret)
+		panic("pkvm failed to initialize IOMMU, error %d\n", ret);
 
 	pkvm_init_debugfs();
 
@@ -1620,6 +1629,16 @@ out:
 	 */
 	pkvm_sym(pkvm_hyp) = NULL;
 	enable_pkvm = false;
+
+	/*
+	 * The early Intel IOMMU initialization was skipped because pKVM was
+	 * enabled in commandline. pKVM failed before deprivileging the host,
+	 * so restore the normal host IOMMU initialization. Report a failure
+	 * without hiding the original pKVM initialization error.
+	 */
+	if (pkvm_host_init_iommu())
+		pr_err("failed to initialize host IOMMU after pKVM init failure\n");
+
 	return ret;
 }
 

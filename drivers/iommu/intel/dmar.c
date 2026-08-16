@@ -977,6 +977,11 @@ static bool dmar_required(void)
 	return false;
 }
 
+static int __init intel_iommu_init_nop(void)
+{
+	return 0;
+}
+
 void __init detect_intel_iommu(void)
 {
 	struct dmar_res_callback validate_drhd_cb = {
@@ -1011,7 +1016,18 @@ void __init detect_intel_iommu(void)
 		pci_request_acs();
 	}
 
-	x86_init.iommu.iommu_init = intel_iommu_init;
+	/*
+	 * iommu_init happens during pkvm initialization
+	 * and hence a nop here.
+	 */
+	x86_init.iommu.iommu_init = enable_pkvm ? intel_iommu_init_nop :
+						  intel_iommu_init;
+	/*
+	 * Set iommu_shutdown hook regardless of pkvm.
+	 * pkvm won't get a chance to shutdown iommu cleanly
+	 * on reboot as we don't reprivilege at reboot. So,
+	 * let the host do it in its normal shutdown flow.
+	 */
 	x86_platform.iommu_shutdown = intel_iommu_shutdown;
 
 out:
