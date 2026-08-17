@@ -14,6 +14,7 @@
 #include "../x86.h"
 #include "../lapic.h"
 #include "../irq.h"
+#include "pkvm_iommu.h"
 
 struct pkvm_hyp *pkvm_hyp;
 DEFINE_PER_CPU(struct pkvm_pcpu *, phys_cpu);
@@ -2266,6 +2267,18 @@ void pkvm_handle_host_hypercall(struct kvm_vcpu *vcpu)
 		ret = pkvm_vm_mmu_age(pkvm_hc_input1(vcpu), pkvm_hc_input2(vcpu),
 				      pkvm_hc_input3(vcpu), pkvm_hc_input4(vcpu));
 		break;
+#ifdef CONFIG_PKVM_INTEL
+	case __pkvm__iommu_mmio_read:
+		ret = pkvm_iommu_mmio_read(pkvm_hc_input1(vcpu),
+					   pkvm_hc_input2(vcpu),
+					   &out.iommu_mmio_read.val);
+		break;
+	case __pkvm__iommu_mmio_write:
+		ret = pkvm_iommu_mmio_write(pkvm_hc_input1(vcpu),
+					    pkvm_hc_input2(vcpu),
+					    pkvm_hc_input3(vcpu));
+		break;
+#endif
 	default:
 		ret = pkvm_vcpu_handle_host_hypercall(vcpu, hc, &in, &out);
 		break;
