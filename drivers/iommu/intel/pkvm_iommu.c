@@ -9,6 +9,52 @@
 #include <linux/module.h>
 #include "iommu.h"
 
+u64 pkvm_readq(struct intel_iommu *iommu, unsigned long offset)
+{
+	union pkvm_hc_data d = { 0 };
+	int ret;
+
+	ret = pkvm_hypercall_out(iommu_mmio_read, &d, iommu->reg_phys + offset, sizeof(u64));
+	if (ret)
+		pr_err("%s: iommu_mmio_read(reg_phys: %llx, off: %lx) failed(err=%d)\n",
+		       __func__, iommu->reg_phys, offset, ret);
+
+	return d.iommu_mmio_read.val;
+}
+
+u32 pkvm_readl(struct intel_iommu *iommu, unsigned long offset)
+{
+	union pkvm_hc_data d = { 0 };
+	int ret;
+
+	ret = pkvm_hypercall_out(iommu_mmio_read, &d, iommu->reg_phys + offset, sizeof(u32));
+	if (ret)
+		pr_err("%s: iommu_mmio_read(reg_phys: %llx, off: %lx) failed(err=%d)\n",
+		       __func__, iommu->reg_phys, offset, ret);
+
+	return (u32)d.iommu_mmio_read.val;
+}
+
+void pkvm_writeq(struct intel_iommu *iommu, unsigned long offset, u64 val)
+{
+	int ret;
+
+	ret = pkvm_hypercall(iommu_mmio_write, iommu->reg_phys + offset, sizeof(u64), val);
+	if (ret)
+		pr_err("%s: iommu_mmio_write(phys: %llx, off: %lx, val: %llx) failed(err=%d)\n",
+		       __func__, iommu->reg_phys, offset, val, ret);
+}
+
+void pkvm_writel(struct intel_iommu *iommu, unsigned long offset, u32 val)
+{
+	int ret;
+
+	ret = pkvm_hypercall(iommu_mmio_write, iommu->reg_phys + offset, sizeof(u32), val);
+	if (ret)
+		pr_err("%s: iommu_mmio_write(phys: %llx, off: %lx, val: %x) failed(err=%d)\n",
+		       __func__, iommu->reg_phys, offset, val, ret);
+}
+
 static struct intel_iommu_info infos[PKVM_MAX_IOMMU_NUM] __initdata;
 
 int __init pkvm_host_prepare_iommu(void)
