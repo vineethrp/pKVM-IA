@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-2.0
+/* Copyright(c) 2026 Google. */
+
+
+#include <linux/hashtable.h>
+#include <asm/pkvm_spinlock.h>
+#include "pkvm.h"
+#include "pkvm/debug.h"
+#include "../iommu.h"
+
+static DEFINE_HASHTABLE(iommu_domain_hasht, 8);
+static DECLARE_BITMAP(iommu_domains_bitmap, PKVM_MAX_DOMAIN_NUM);
+static struct dmar_domain iommu_domains[PKVM_MAX_DOMAIN_NUM];
+static DEFINE_PKVM_SPINLOCK(iommu_domain_lock);
+
+static struct dmar_domain *__pkvm_get_iommu_domain_locked(phys_addr_t root, bool inc_ref)
+{
+	struct dmar_domain *domain;
+
+	hash_for_each_possible(iommu_domain_hasht, domain, hnode, root) {
+		if (domain->root_pa != root)
+			continue;
+
+		if (inc_ref && WARN_ON_ONCE(!atomic_inc_not_zero(&domain->refcount)))
+			return NULL;
+
+		return domain;
+	}
+
+	return NULL;
+}
+
+static bool iommu_domain_compatible(struct intel_iommu *iommu,
+				    struct dmar_domain *domain)
+{
+	if (sm_supported(iommu) && !ecap_slts(iommu->ecap))
+		return false;
+
+	return cap_sagaw(iommu->cap) & BIT(domain->agaw);
+}
+
+struct dmar_domain *pkvm_get_iommu_domain(phys_addr_t root, u16 did,
+					  struct intel_iommu *iommu)
+{
+	struct dmar_domain *domain;
+
+	if (did == FLPT_DEFAULT_DID)
+		return NULL;
+
+	pkvm_spin_lock(&iommu_domain_lock);
+	domain = __pkvm_get_iommu_domain_locked(root, true);
+	pkvm_spin_unlock(&iommu_domain_lock);
+
+	if (domain && !iommu_domain_compatible(iommu, domain)) {
+		pkvm_err("%s: domain[root:%llx] is incompatible with iommu%d\n",
+			 __func__, root, iommu->seq_id);
+		pkvm_put_iommu_domain(domain);
+		domain = NULL;
+	}
+
+	return domain;
+}
+
+void pkvm_put_iommu_domain(struct dmar_domain *domain)
+{
+	WARN_ON_ONCE(atomic_dec_if_positive(&domain->refcount) <= 0);
+}
+
+int pkvm_free_iommu_domain(phys_addr_t root)
+{
+	struct dmar_domain *domain;
+
+	pkvm_spin_lock(&iommu_domain_lock);
+
+	domain = __pkvm_get_iommu_domain_locked(root, false);
+	if (!domain) {
+		pkvm_spin_unlock(&iommu_domain_lock);
+		pkvm_err("%s: no domain exists for root: %llx\n", __func__, root);
+		return -EINVAL;
+	}
+
+	if (atomic_cmpxchg(&domain->refcount, 1, 0) != 1) {
+		pkvm_err("%s: domain[root:%llx] has users, refcount %d\n",
+			 __func__, domain->root_pa, atomic_read(&domain->refcount));
+		pkvm_spin_unlock(&iommu_domain_lock);
+		return -EBUSY;
+	}
+
+	hash_del(&domain->hnode);
+	__clear_bit(domain->index, iommu_domains_bitmap);
+	memset(domain, 0, sizeof(struct dmar_domain));
+	pkvm_spin_unlock(&iommu_domain_lock);
+
+	return 0;
+}
+
+struct dmar_domain *pkvm_alloc_iommu_domain(phys_addr_t root, u8 agaw,
+					    bool use_first_level)
+{
+	struct dmar_domain *domain;
+	unsigned long index;
+
+	if (!root || !PAGE_ALIGNED(root) || agaw > 3)
+		return ERR_PTR(-EINVAL);
+
+	pkvm_spin_lock(&iommu_domain_lock);
+	domain = __pkvm_get_iommu_domain_locked(root, false);
+	if (unlikely(domain)) {
+		pkvm_spin_unlock(&iommu_domain_lock);
+		return ERR_PTR(-EEXIST);
+	}
+
+	index = find_first_zero_bit(iommu_domains_bitmap, PKVM_MAX_DOMAIN_NUM);
+	if (index < PKVM_MAX_DOMAIN_NUM) {
+		__set_bit(index, iommu_domains_bitmap);
+		domain = &iommu_domains[index];
+		domain->root_pa = root;
+		domain->use_first_level = use_first_level;
+		domain->agaw = agaw;
+		domain->index = index;
+		atomic_set(&domain->refcount, 1);
+		pkvm_spin_lock_init(&domain->lock);
+		hash_add(iommu_domain_hasht, &domain->hnode, root);
+		pkvm_dbg("%s: allocated domain root: %llx\n", __func__, root);
+	} else {
+		domain = ERR_PTR(-ENOMEM);
+	}
+	pkvm_spin_unlock(&iommu_domain_lock);
+
+	return domain;
+}

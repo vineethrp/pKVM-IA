@@ -609,10 +609,6 @@ struct qi_batch {
 };
 
 #ifdef __PKVM_HYP__
-/*
- * Temporary domain view used while context and PASID ownership is moved to
- * the hypervisor. The protected domain registry replaces this later.
- */
 struct dmar_domain {
 	phys_addr_t root_pa;
 	/*
@@ -628,6 +624,14 @@ struct dmar_domain {
 					 * otherwise, goes through the second
 					 * level.
 					 */
+	atomic_t refcount;
+	unsigned int index;
+	struct hlist_node hnode;
+	/*
+	 * Lock to protect the mapping operations
+	 * on this domain.
+	 */
+	pkvm_spinlock_t lock;
 };
 #else
 struct dmar_domain {

@@ -37,6 +37,7 @@ struct pkvm_iommu_device_id {
 
 struct qi_desc;
 struct intel_iommu;
+struct dmar_domain;
 struct device_domain_info;
 struct pkvm_device;
 
@@ -73,6 +74,8 @@ int pkvm_pasid_setup_sl(struct device_domain_info *info, phys_addr_t ssptptr,
 int pkvm_pasid_teardown(struct device_domain_info *info, u32 pasid);
 
 #else /* __PKVM_HYP__ */
+/* TODO: Make this a dynamic value. */
+#define PKVM_MAX_DOMAIN_NUM	128
 #define PKVM_MAX_IOMMU_DEVICES	256
 
 extern unsigned int iommu_pglvl_mask;
@@ -101,6 +104,13 @@ static inline bool iommu_supports_4levels(void)
 struct intel_iommu *iommu_from_phys(unsigned long phys);
 
 bool is_dev_in_satc(u16 segment, u16 bdf);
+
+struct dmar_domain *pkvm_alloc_iommu_domain(phys_addr_t root, u8 agaw,
+					    bool use_first_level);
+struct dmar_domain *pkvm_get_iommu_domain(phys_addr_t root, u16 did,
+					  struct intel_iommu *iommu);
+void pkvm_put_iommu_domain(struct dmar_domain *domain);
+int pkvm_free_iommu_domain(phys_addr_t root);
 
 struct pkvm_device *
 pkvm_alloc_iommu_device(const struct device_domain_info *info);
