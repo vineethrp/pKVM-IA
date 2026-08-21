@@ -50,7 +50,7 @@ static int validate_device_info(const struct device_domain_info *info,
 		return -EINVAL;
 
 	*satc = is_dev_in_satc(info->segment, bdf);
-	if (!*satc && (info->ats_supported || info->ats_enabled))
+	if (!*satc && info->ats_supported)
 		return -EPERM;
 
 	return 0;
