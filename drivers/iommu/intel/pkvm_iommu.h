@@ -37,6 +37,8 @@ struct pkvm_iommu_device_id {
 
 struct qi_desc;
 struct intel_iommu;
+struct device_domain_info;
+struct pkvm_device;
 
 #ifdef CONFIG_PKVM_INTEL
 PKVM_DECLARE(int, pkvm_prepare_iommus,
@@ -61,6 +63,8 @@ int pkvm_qi_submit_sync(struct intel_iommu *iommu, struct qi_desc *desc,
 			unsigned int count, unsigned long options);
 
 #else /* __PKVM_HYP__ */
+#define PKVM_MAX_IOMMU_DEVICES	256
+
 extern unsigned int iommu_pglvl_mask;
 extern unsigned int iommu_pgsz_mask;
 
@@ -87,6 +91,13 @@ static inline bool iommu_supports_4levels(void)
 struct intel_iommu *iommu_from_phys(unsigned long phys);
 
 bool is_dev_in_satc(u16 segment, u16 bdf);
+
+struct pkvm_device *
+pkvm_alloc_iommu_device(const struct device_domain_info *info);
+struct pkvm_device *
+pkvm_get_iommu_device(struct intel_iommu *iommu, u32 segment,
+		      u8 bus, u8 devfn);
+void pkvm_remove_iommu_device(struct pkvm_device *device);
 
 int pkvm_intel_iommu_init(void);
 
