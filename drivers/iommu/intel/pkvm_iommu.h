@@ -72,6 +72,8 @@ int pkvm_pasid_setup_fl(struct device_domain_info *info, phys_addr_t fsptptr,
 int pkvm_pasid_setup_sl(struct device_domain_info *info, phys_addr_t ssptptr,
 			u8 agaw, u32 pasid, u16 did);
 int pkvm_pasid_teardown(struct device_domain_info *info, u32 pasid);
+int pkvm_alloc_domain(void *root, u8 agaw, bool use_first_level);
+int pkvm_free_domain(void *root);
 
 #else /* __PKVM_HYP__ */
 /* TODO: Make this a dynamic value. */
@@ -132,6 +134,8 @@ int pkvm_iommu_set_sm_ce(struct set_sm_ce_data *in, struct set_sm_ce_data *out);
 int pkvm_iommu_pasid_setup_fl(struct pasid_setup_fl_data *in, struct pasid_setup_fl_data *out);
 int pkvm_iommu_pasid_setup_sl(struct pasid_setup_sl_data *in, struct pasid_setup_sl_data *out);
 int pkvm_iommu_pasid_teardown(struct pasid_teardown_data *data);
+int pkvm_iommu_alloc_domain(u64 root_gpa, u8 agaw, bool use_first_level);
+int pkvm_iommu_free_domain(u64 root_gpa);
 #endif /* !__PKVM_HYP__ */
 #else /* !CONFIG_PKVM_INTEL */
 static inline int pkvm_qi_submit_sync(struct intel_iommu *iommu,
@@ -171,6 +175,15 @@ static inline int pkvm_pasid_setup_sl(struct device_domain_info *info,
 	return -EOPNOTSUPP;
 }
 static inline int pkvm_pasid_teardown(struct device_domain_info *info, u32 pasid)
+{
+	return -EOPNOTSUPP;
+}
+static inline int pkvm_alloc_domain(void *root, u8 agaw,
+				    bool use_first_level)
+{
+	return -EOPNOTSUPP;
+}
+static inline int pkvm_free_domain(void *root)
 {
 	return -EOPNOTSUPP;
 }
