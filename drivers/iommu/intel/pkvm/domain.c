@@ -29,6 +29,9 @@ int init_pt_domain(void)
 	if (level < 2 || level > 6)
 		return -EINVAL;
 
+	INIT_LIST_HEAD(&pt_domain.cache_tags);
+	pkvm_spin_lock_init(&pt_domain.cache_lock);
+	pt_domain.qi_batch = &pt_domain._qi_batch;
 	pt_domain.root_pa = pkvm_host_ept_root();
 	pt_domain.agaw = level - 2;
 	pkvm_spin_lock_init(&pt_domain.lock);
@@ -141,12 +144,15 @@ struct dmar_domain *pkvm_alloc_iommu_domain(phys_addr_t root, u8 agaw,
 	if (index < PKVM_MAX_DOMAIN_NUM) {
 		__set_bit(index, iommu_domains_bitmap);
 		domain = &iommu_domains[index];
+		INIT_LIST_HEAD(&domain->cache_tags);
 		domain->root_pa = root;
 		domain->use_first_level = use_first_level;
 		domain->agaw = agaw;
 		domain->index = index;
+		domain->qi_batch = &domain->_qi_batch;
 		atomic_set(&domain->refcount, 1);
 		pkvm_spin_lock_init(&domain->lock);
+		pkvm_spin_lock_init(&domain->cache_lock);
 		hash_add(iommu_domain_hasht, &domain->hnode, root);
 		pkvm_dbg("%s: allocated domain root: %llx\n", __func__, root);
 	} else {
