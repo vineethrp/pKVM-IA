@@ -611,6 +611,8 @@ struct qi_batch {
 #ifdef __PKVM_HYP__
 struct dmar_domain {
 	phys_addr_t root_pa;
+	struct pkvm_pgtable pgt;
+	struct pkvm_memcache mc;
 	/*
 	 * adjusted guest address width:
 	 *   0: level 2 30-bit
@@ -625,7 +627,6 @@ struct dmar_domain {
 					 * otherwise, goes through the second
 					 * level.
 					 */
-	unsigned int pgsz_mask;
 	atomic_t refcount;
 	unsigned int index;
 	struct hlist_node hnode;

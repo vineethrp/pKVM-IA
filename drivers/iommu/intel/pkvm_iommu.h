@@ -10,6 +10,10 @@
 #include <asm/kvm_host.h>
 #include <asm/kvm_pkvm.h>
 
+#ifdef __PKVM_HYP__
+#include "pkvm/pgtable.h"
+#endif
+
 /* Maximum number of IOMMUs (DMAR units) the hypervisor manages. */
 #define PKVM_MAX_IOMMU_NUM	32
 #define PKVM_MAX_SATC_DEVS	16
@@ -111,6 +115,9 @@ int init_pt_domain(void);
 
 bool is_dev_in_satc(u16 segment, u16 bdf);
 bool pkvm_iommu_superpages_enabled(void);
+
+void pkvm_iommu_pgtable_init(struct dmar_domain *domain,
+			     unsigned int allowed_pgsz);
 
 struct dmar_domain *pkvm_alloc_iommu_domain(struct intel_iommu *iommu,
 					    phys_addr_t root, u8 agaw,

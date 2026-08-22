@@ -133,7 +133,7 @@ static bool iommu_domain_compatible(struct intel_iommu *iommu,
 		return false;
 	if (domain->iova_bits > iova_bits)
 		return false;
-	if (domain->pgsz_mask &
+	if (domain->pgt.cap.allowed_pgsz &
 	    ~domain_pgsize_mask(iommu, domain->use_first_level))
 		return false;
 
@@ -231,7 +231,8 @@ struct dmar_domain *pkvm_alloc_iommu_domain(struct intel_iommu *iommu,
 		domain->use_first_level = use_first_level;
 		domain->agaw = agaw;
 		domain->iova_bits = iova_bits;
-		domain->pgsz_mask = domain_pgsize_mask(iommu, use_first_level);
+		pkvm_iommu_pgtable_init(domain,
+					domain_pgsize_mask(iommu, use_first_level));
 		domain->index = index;
 		domain->qi_batch = &domain->_qi_batch;
 		atomic_set(&domain->refcount, 1);
