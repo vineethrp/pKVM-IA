@@ -6,6 +6,7 @@
 #include <asm/pkvm_spinlock.h>
 #include "pkvm.h"
 #include "pkvm/debug.h"
+#include "pkvm/memory.h"
 #include "pkvm/vmx/ept.h"
 #include "../iommu.h"
 
@@ -180,9 +181,23 @@ void pkvm_put_iommu_domain(struct dmar_domain *domain)
 	WARN_ON_ONCE(atomic_dec_if_positive(&domain->refcount) <= 0);
 }
 
-int pkvm_free_iommu_domain(phys_addr_t root)
+static void free_domain_memcache(struct dmar_domain *domain,
+				 struct pkvm_memcache *teardown_mc)
+{
+	struct pkvm_memcache *mc = &domain->mc;
+
+	while (mc->count) {
+		void *addr = pop_pkvm_memcache_page(mc, pkvm_phys_to_virt);
+
+		push_pkvm_memcache_page(teardown_mc, addr, pkvm_virt_to_host_gpa);
+		pkvm_hyp_donate_host(__pkvm_pa(addr), VTD_PAGE_SIZE, false);
+	}
+}
+
+int pkvm_free_iommu_domain(phys_addr_t root, struct pkvm_memcache *teardown_mc)
 {
 	struct dmar_domain *domain;
+	int ret;
 
 	pkvm_spin_lock(&iommu_domain_lock);
 
@@ -199,6 +214,17 @@ int pkvm_free_iommu_domain(phys_addr_t root)
 		pkvm_spin_unlock(&iommu_domain_lock);
 		return -EBUSY;
 	}
+
+	ret = pkvm_iommu_pgtable_destroy(domain);
+	if (ret) {
+		atomic_set(&domain->refcount, 1);
+		pkvm_spin_unlock(&iommu_domain_lock);
+		return ret;
+	}
+	free_domain_memcache(domain, teardown_mc);
+
+	pkvm_dbg("%s: freeing domain[root: %llx], freed pages: %lu\n",
+		 __func__, domain->root_pa, teardown_mc->count);
 
 	hash_del(&domain->hnode);
 	__clear_bit(domain->index, iommu_domains_bitmap);
