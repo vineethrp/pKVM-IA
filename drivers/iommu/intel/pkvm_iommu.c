@@ -382,9 +382,26 @@ int pkvm_alloc_domain(struct intel_iommu *iommu, void *root, u8 agaw,
 	return ret;
 }
 
+static phys_addr_t host_pa(void *addr)
+{
+	return __pa(addr);
+}
+
 static void *host_va(phys_addr_t phys)
 {
 	return __va(phys);
+}
+
+struct mc_alloc_arg {
+	int nid;
+	gfp_t gfp;
+};
+
+static void *host_mc_alloc_page(void *alloc_arg)
+{
+	struct mc_alloc_arg *arg = (struct mc_alloc_arg *)alloc_arg;
+
+	return iommu_alloc_pages_node_sz(arg->nid, arg->gfp, SZ_4K);
 }
 
 static void free_domain_memcache(struct pkvm_memcache *mc)
@@ -401,5 +418,49 @@ int pkvm_free_domain(void *root)
 	ret = pkvm_hypercall_out(iommu_free_domain, &out, virt_to_phys(root));
 	if (!ret)
 		free_domain_memcache(&out.iommu_free_domain.memcache);
+	return ret;
+}
+
+int pkvm_domain_map(void *root, int nid, unsigned long iova,
+		    phys_addr_t phys, size_t size, unsigned int prot,
+		    gfp_t gfp)
+{
+	union pkvm_hc_data d = { 0 };
+	struct iommu_domain_map_data *data = &d.iommu_domain_map.in;
+	int ret;
+
+	data->root_gpa = virt_to_phys(root);
+	data->iova = iova;
+	data->phys = phys;
+	data->size = size;
+	data->prot = prot;
+	data->mc.flags = PKVM_MC_DONATE_SHARE_RO;
+
+	ret = pkvm_hypercall_inout(iommu_domain_map, &d, &d);
+	if (ret == -ENOMEM) {
+		struct mc_alloc_arg arg = {
+			.nid = nid,
+			.gfp = gfp,
+		};
+
+		ret = topup_pkvm_memcache(&data->mc, __pkvm_pgtable_max_pages(size >> PAGE_SHIFT),
+					  host_mc_alloc_page, host_pa, &arg);
+		if (!ret)
+			ret = pkvm_hypercall_inout(iommu_domain_map, &d, &d);
+		else
+			pr_err("%s: memcache topup failed(err=%d)\n", __func__, ret);
+	}
+
+	if (ret) {
+		pr_err("%s: domain map[iova: %lx, phys: %pa, size: %zx] failed (err=%d)\n",
+		       __func__, iova, &phys, size, ret);
+
+		/*
+		 * pKVM would not have drained the memcache on
+		 * hypercall failure. Free it if not empty.
+		 */
+		free_domain_memcache(&data->mc);
+	}
+
 	return ret;
 }

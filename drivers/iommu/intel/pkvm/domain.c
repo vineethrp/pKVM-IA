@@ -63,6 +63,17 @@ static struct dmar_domain *__pkvm_get_iommu_domain_locked(phys_addr_t root, bool
 	return NULL;
 }
 
+struct dmar_domain *pkvm_get_iommu_domain_by_root(phys_addr_t root)
+{
+	struct dmar_domain *domain;
+
+	pkvm_spin_lock(&iommu_domain_lock);
+	domain = __pkvm_get_iommu_domain_locked(root, true);
+	pkvm_spin_unlock(&iommu_domain_lock);
+
+	return domain;
+}
+
 static unsigned int domain_pgsize_mask(struct intel_iommu *iommu,
 				       bool use_first_level)
 {
