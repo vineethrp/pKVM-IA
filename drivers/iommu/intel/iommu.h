@@ -628,6 +628,9 @@ struct dmar_domain {
 					 * level.
 					 */
 	u8 needs_cpu_flush:1;
+	bool iotlb_sync_map;		/* Need to flush IOTLB cache or write
+					 * buffer when creating mappings.
+					 */
 	atomic_t refcount;
 	unsigned int index;
 	struct hlist_node hnode;
