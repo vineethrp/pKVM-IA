@@ -591,11 +591,22 @@ static void pasid_pte_config_second_level(struct intel_iommu *iommu,
 
 	lockdep_assert_held(&iommu->lock);
 
+#ifdef CONFIG_PKVM_INTEL
+	if (pkvm_enabled()) {
+		root = virt_to_phys(domain->pkvm_root);
+		agaw = domain->pkvm_agaw;
+		page_snoop = ecap_smpwc(iommu->ecap);
+		goto domain_info_ready;
+	}
+#endif
 	pt_iommu_vtdss_hw_info(&domain->sspt, &pt_info);
 	root = pt_info.ssptptr;
 	agaw = pt_info.aw;
 	page_snoop = !(domain->sspt.vtdss_pt.common.features &
 			 BIT(PT_FEAT_DMA_INCOHERENT));
+#ifdef CONFIG_PKVM_INTEL
+domain_info_ready:
+#endif
 	dirty_tracking = domain->dirty_tracking;
 #else
 	root = domain->root_pa;
@@ -650,15 +661,13 @@ int intel_pasid_setup_second_level(struct intel_iommu *iommu,
 #ifdef CONFIG_PKVM_INTEL
 	if (pkvm_enabled()) {
 		struct device_domain_info *info = dev_iommu_priv_get(dev);
-		struct pt_iommu_vtdss_hw_info pt_info;
 		int ret;
 
 		if (!info || !info->pasid_table)
 			return -ENODEV;
 
-		pt_iommu_vtdss_hw_info(&domain->sspt, &pt_info);
-		ret = pkvm_pasid_setup_sl(info, pt_info.ssptptr, pt_info.aw,
-					  pasid, did);
+		ret = pkvm_pasid_setup_sl(info, virt_to_phys(domain->pkvm_root),
+					  domain->pkvm_agaw, pasid, did);
 		if (ret)
 			pr_err("%s: iommu%d: pkvm_pasid_setup_sl failed(err=%d)\n",
 			       __func__, iommu->seq_id, ret);

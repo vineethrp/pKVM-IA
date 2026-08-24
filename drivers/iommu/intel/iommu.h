@@ -655,6 +655,13 @@ struct dmar_domain {
 		struct pt_iommu_vtdss sspt;
 	};
 
+#ifdef CONFIG_PKVM_INTEL
+	/* Host metadata for page tables owned and updated by pKVM. */
+	void *pkvm_root;
+	unsigned int pkvm_vasz_lg2;
+	u8 pkvm_agaw;
+#endif
+
 	struct xarray iommu_array;	/* Attached IOMMU array */
 
 	u8 force_snooping:1;		/* Create PASID entry with snoop control */
