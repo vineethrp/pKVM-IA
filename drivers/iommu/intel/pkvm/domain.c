@@ -188,6 +188,32 @@ struct dmar_domain *pkvm_get_iommu_domain(phys_addr_t root, u16 did,
 	return domain;
 }
 
+/*
+ * Retrieve the domain without incrementing refcount.
+ * This is useful when there is a refcount on the domain which is guaranteed
+ * to be >1 (at least one reference).
+ */
+struct dmar_domain *pkvm_find_iommu_domain(phys_addr_t root, u16 did,
+					   struct intel_iommu *iommu)
+{
+	struct dmar_domain *domain;
+
+	if (did == FLPT_DEFAULT_DID)
+		return &pt_domain;
+
+	pkvm_spin_lock(&iommu_domain_lock);
+	domain = __pkvm_get_iommu_domain_locked(root, false);
+	/*
+	 * root passed in here is derived from a valid context/pasid entry.
+	 * Hence it's a pKVM bug if this root can't resolve to a domain.
+	 */
+	BUG_ON(!domain || atomic_read(&domain->refcount) <= 1 ||
+	       !iommu_domain_compatible(iommu, domain));
+	pkvm_spin_unlock(&iommu_domain_lock);
+
+	return domain;
+}
+
 void pkvm_put_iommu_domain(struct dmar_domain *domain)
 {
 	if (domain == &pt_domain)

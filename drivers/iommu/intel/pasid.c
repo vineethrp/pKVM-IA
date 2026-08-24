@@ -288,13 +288,16 @@ int intel_pasid_tear_down_entry(struct intel_iommu *iommu,
 #else
 int intel_pasid_tear_down_entry(struct intel_iommu *iommu,
 				struct pkvm_device *dev, u32 pasid,
-				bool fault_ignore)
+				bool fault_ignore,
+				struct dmar_domain **domain)
 #endif
 {
 	struct pasid_entry *pte;
 	u16 did, pgtt;
 #ifdef __PKVM_HYP__
-	struct dmar_domain *domain = NULL;
+	phys_addr_t root;
+
+	*domain = NULL;
 #endif
 
 #ifndef __PKVM_HYP__
@@ -356,14 +359,14 @@ int intel_pasid_tear_down_entry(struct intel_iommu *iommu,
 	did = pasid_get_domain_id(pte);
 	pgtt = pasid_pte_get_pgtt(pte);
 #ifdef __PKVM_HYP__
-	if (pgtt != PASID_ENTRY_PGTT_FL_ONLY &&
-	    pgtt != PASID_ENTRY_PGTT_SL_ONLY)
+	if (pgtt == PASID_ENTRY_PGTT_FL_ONLY)
+		root = pasid_get_flptr(pte);
+	else if (pgtt == PASID_ENTRY_PGTT_SL_ONLY)
+		root = pasid_get_slptr(pte);
+	else
 		return -EINVAL;
-	if (did == FLPT_DEFAULT_DID) {
-		domain = pkvm_get_iommu_domain(0, did, iommu);
-		if (!domain)
-			return -ENOENT;
-	}
+
+	*domain = pkvm_find_iommu_domain(root, did, iommu);
 #endif
 	pasid_clear_present(pte);
 #ifndef __PKVM_HYP__
@@ -400,10 +403,8 @@ int intel_pasid_tear_down_entry(struct intel_iommu *iommu,
 	if (!fault_ignore)
 		intel_iommu_drain_pasid_prq(dev, pasid);
 #else
-	if (domain) {
-		cache_tag_unassign_domain(domain, did, dev, pasid);
-		pkvm_put_iommu_domain(domain);
-	}
+	if (did == FLPT_DEFAULT_DID)
+		cache_tag_unassign_domain(*domain, did, dev, pasid);
 #endif
 
 	return 0;
@@ -667,7 +668,7 @@ int intel_pasid_setup_second_level(struct intel_iommu *iommu,
 			return -ENODEV;
 
 		ret = pkvm_pasid_setup_sl(info, virt_to_phys(domain->pkvm_root),
-					  domain->pkvm_agaw, pasid, did);
+					  pasid, did);
 		if (ret)
 			pr_err("%s: iommu%d: pkvm_pasid_setup_sl failed(err=%d)\n",
 			       __func__, iommu->seq_id, ret);
@@ -820,7 +821,7 @@ int intel_pasid_setup_pass_through(struct intel_iommu *iommu,
 		if (!info || !info->pasid_table)
 			return -ENODEV;
 
-		ret = pkvm_pasid_setup_sl(info, 0, 0, pasid, did);
+		ret = pkvm_pasid_setup_sl(info, 0, pasid, did);
 		if (ret)
 			pr_err("%s: iommu%d: pkvm_pasid_setup_sl failed(err=%d)\n",
 			       __func__, iommu->seq_id, ret);

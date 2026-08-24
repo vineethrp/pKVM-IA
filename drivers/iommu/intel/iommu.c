@@ -1273,8 +1273,7 @@ root_ready:
 		bus, PCI_SLOT(devfn), PCI_FUNC(devfn));
 
 	if (pkvm_enabled()) {
-		ret = pkvm_context_mapping(iommu, info, bus, devfn, root, agaw,
-					   did);
+		ret = pkvm_context_mapping(iommu, info, bus, devfn, root, did);
 		if (ret)
 			pr_err("%s: iommu%d: pkvm_context_mapping failed(err=%d)\n",
 			       __func__, iommu->seq_id, ret);
@@ -1321,6 +1320,7 @@ root_ready:
 	}
 	device_allocated = true;
 	info = &device->info;
+	device->domain = domain;
 	if (did == FLPT_DEFAULT_DID) {
 		ret = cache_tag_assign_domain(domain, did, device,
 					      IOMMU_NO_PASID);
@@ -1443,14 +1443,14 @@ static void pasid_free_table(struct pasid_dir_entry *dir, int max_pde)
 static __maybe_unused int
 domain_context_clear_one(struct device_domain_info *info, u8 bus, u8 devfn)
 #else
-int domain_context_clear_one(struct device_domain_info *info, u8 bus, u8 devfn)
+int domain_context_clear_one(struct device_domain_info *info, u8 bus, u8 devfn,
+			     struct dmar_domain **domain)
 #endif
 {
 	struct intel_iommu *iommu = info->iommu;
 	struct context_entry *context;
 #ifdef __PKVM_HYP__
 	struct pkvm_device *device;
-	struct dmar_domain *domain = NULL;
 	struct pasid_dir_entry *pasid_dir = NULL;
 	int max_pde = 0;
 #endif
@@ -1468,6 +1468,9 @@ int domain_context_clear_one(struct device_domain_info *info, u8 bus, u8 devfn)
 #endif
 
 	spin_lock(&iommu->lock);
+#ifdef __PKVM_HYP__
+	*domain = NULL;
+#endif
 	context = iommu_context_addr(iommu, bus, devfn, 0);
 	if (!context)
 		goto out_unlock;
@@ -1482,6 +1485,7 @@ int domain_context_clear_one(struct device_domain_info *info, u8 bus, u8 devfn)
 		goto out_unlock;
 	}
 	info = &device->info;
+	*domain = device->domain;
 	if (sm_supported(iommu)) {
 		pasid_dir = __pkvm_va(context->lo & VTD_PAGE_MASK);
 		max_pde = get_pasid_dir_size(context);
@@ -1492,15 +1496,6 @@ int domain_context_clear_one(struct device_domain_info *info, u8 bus, u8 devfn)
 	}
 #endif
 	did = context_domain_id(context);
-#ifdef __PKVM_HYP__
-	if (did == FLPT_DEFAULT_DID) {
-		domain = pkvm_get_iommu_domain(0, did, iommu);
-		if (!domain) {
-			ret = -ENOENT;
-			goto out_unlock;
-		}
-	}
-#endif
 	context_clear_present(context);
 	__iommu_flush_cache(iommu, context, sizeof(*context));
 #ifndef __PKVM_HYP__
@@ -1509,11 +1504,9 @@ int domain_context_clear_one(struct device_domain_info *info, u8 bus, u8 devfn)
 	intel_context_flush_no_pasid(info, context, did, PCI_DEVID(bus, devfn));
 	context_clear_entry(context);
 #ifdef __PKVM_HYP__
-	if (domain) {
-		cache_tag_unassign_domain(domain, did, device,
+	if (*domain && did == FLPT_DEFAULT_DID)
+		cache_tag_unassign_domain(*domain, did, device,
 					  IOMMU_NO_PASID);
-		pkvm_put_iommu_domain(domain);
-	}
 	pkvm_remove_iommu_device(device);
 	spin_unlock(&iommu->lock);
 #endif
@@ -4417,7 +4410,7 @@ static int context_setup_pass_through(struct device *dev, u8 bus, u8 devfn)
 
 	if (pkvm_enabled()) {
 		ret = pkvm_context_mapping(iommu, info, bus, devfn, 0,
-					   0, FLPT_DEFAULT_DID);
+					   FLPT_DEFAULT_DID);
 		if (ret) {
 			pr_err("%s: iommu%d: pkvm_context_mapping failed(err=%d)\n",
 			       __func__, iommu->seq_id, ret);
