@@ -114,6 +114,12 @@ static int domain_iova_bits(struct intel_iommu *iommu,
 	return 0;
 }
 
+static bool iommu_paging_structure_coherency(struct intel_iommu *iommu)
+{
+	return sm_supported(iommu) ?
+			ecap_smpwc(iommu->ecap) : ecap_coherent(iommu->ecap);
+}
+
 /*
  * Check the domain properties that affect how an IOMMU walks and caches the
  * domain page tables. A domain may be shared by multiple IOMMUs, but only if
@@ -135,6 +141,9 @@ static bool iommu_domain_compatible(struct intel_iommu *iommu,
 		return false;
 	if (domain->pgt.cap.allowed_pgsz &
 	    ~domain_pgsize_mask(iommu, domain->use_first_level))
+		return false;
+	if (!iommu_paging_structure_coherency(iommu) &&
+	    !domain->needs_cpu_flush)
 		return false;
 
 	return true;
@@ -229,6 +238,7 @@ struct dmar_domain *pkvm_alloc_iommu_domain(struct intel_iommu *iommu,
 		INIT_LIST_HEAD(&domain->cache_tags);
 		domain->root_pa = root;
 		domain->use_first_level = use_first_level;
+		domain->needs_cpu_flush = !iommu_paging_structure_coherency(iommu);
 		domain->agaw = agaw;
 		domain->iova_bits = iova_bits;
 		pkvm_iommu_pgtable_init(domain,

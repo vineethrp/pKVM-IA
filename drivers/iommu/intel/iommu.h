@@ -627,6 +627,7 @@ struct dmar_domain {
 					 * otherwise, goes through the second
 					 * level.
 					 */
+	u8 needs_cpu_flush:1;
 	atomic_t refcount;
 	unsigned int index;
 	struct hlist_node hnode;
