@@ -396,8 +396,7 @@ int intel_pasid_tear_down_entry(struct intel_iommu *iommu,
 	if (!fault_ignore)
 		intel_iommu_drain_pasid_prq(dev, pasid);
 #else
-	if (did == FLPT_DEFAULT_DID)
-		cache_tag_unassign_domain(*domain, did, dev, pasid);
+	cache_tag_unassign_domain(*domain, did, dev, pasid);
 #endif
 
 	return 0;
@@ -503,6 +502,7 @@ int intel_pasid_setup_first_level(struct intel_iommu *iommu,
 	struct pasid_entry *pte;
 #ifdef __PKVM_HYP__
 	struct pkvm_device *dev;
+	int ret;
 #endif
 
 	if (!ecap_flts(iommu->ecap)) {
@@ -558,8 +558,13 @@ int intel_pasid_setup_first_level(struct intel_iommu *iommu,
 		spin_unlock(&iommu->lock);
 		return -EINVAL;
 	}
-#endif
 
+	ret = cache_tag_assign_domain(domain, did, dev, pasid);
+	if (ret) {
+		spin_unlock(&iommu->lock);
+		return ret;
+	}
+#endif
 	pasid_pte_config_first_level(iommu, pte, fsptptr, did, flags);
 
 	spin_unlock(&iommu->lock);
@@ -634,6 +639,7 @@ int intel_pasid_setup_second_level(struct intel_iommu *iommu,
 	struct pasid_entry *pte;
 #ifdef __PKVM_HYP__
 	struct pkvm_device *dev;
+	int ret;
 #endif
 #ifndef __PKVM_HYP__
 	u16 did;
@@ -696,16 +702,12 @@ int intel_pasid_setup_second_level(struct intel_iommu *iommu,
 		return -EINVAL;
 	}
 
-	if (did == FLPT_DEFAULT_DID) {
-		int ret = cache_tag_assign_domain(domain, did, dev, pasid);
-
-		if (ret) {
-			spin_unlock(&iommu->lock);
-			return ret;
-		}
+	ret = cache_tag_assign_domain(domain, did, dev, pasid);
+	if (ret) {
+		spin_unlock(&iommu->lock);
+		return ret;
 	}
 #endif
-
 	pasid_pte_config_second_level(iommu, pte, domain, did);
 	spin_unlock(&iommu->lock);
 
