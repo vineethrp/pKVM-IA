@@ -1321,12 +1321,9 @@ root_ready:
 	device_allocated = true;
 	info = &device->info;
 	device->domain = domain;
-	if (did == FLPT_DEFAULT_DID) {
-		ret = cache_tag_assign_domain(domain, did, device,
-					      IOMMU_NO_PASID);
-		if (ret)
-			goto out_unlock;
-	}
+	ret = cache_tag_assign_domain(domain, did, device, IOMMU_NO_PASID);
+	if (ret)
+		goto out_unlock;
 #else
 	if (context_present(context) && !context_copied(iommu, bus, devfn))
 		goto out_unlock;
@@ -1504,7 +1501,7 @@ int domain_context_clear_one(struct device_domain_info *info, u8 bus, u8 devfn,
 	intel_context_flush_no_pasid(info, context, did, PCI_DEVID(bus, devfn));
 	context_clear_entry(context);
 #ifdef __PKVM_HYP__
-	if (*domain && did == FLPT_DEFAULT_DID)
+	if (*domain)
 		cache_tag_unassign_domain(*domain, did, device,
 					  IOMMU_NO_PASID);
 	pkvm_remove_iommu_device(device);
@@ -3851,8 +3848,11 @@ static void intel_iommu_probe_finalize(struct device *dev)
 
 	if (sm_supported(iommu) && !dev_is_real_dma_subdevice(dev)) {
 		iommu_enable_pci_ats(info);
-		/* Assign a DEVTLB cache tag to the default domain. */
-		if (info->ats_enabled && info->domain) {
+		/*
+		 * Assign a DEVTLB cache tag to the default domain.
+		 * Under pKVM, the hypervisor manages cache tags.
+		 */
+		if (!pkvm_enabled() && info->ats_enabled && info->domain) {
 			u16 did = domain_id_iommu(info->domain, iommu);
 
 			if (cache_tag_assign(info->domain, did, dev,
@@ -4143,7 +4143,8 @@ static int intel_iommu_iotlb_sync_map(struct iommu_domain *domain,
 {
 	struct dmar_domain *dmar_domain = to_dmar_domain(domain);
 
-	if (dmar_domain->iotlb_sync_map)
+	/* pKVM performs iotlb flush after map if required */
+	if (!pkvm_enabled() && dmar_domain->iotlb_sync_map)
 		cache_tag_flush_range_np(dmar_domain, iova, iova + size - 1);
 
 	return 0;
