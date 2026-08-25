@@ -458,3 +458,15 @@ int pkvm_domain_unmap(void *root, unsigned long iova, size_t size)
 		       __func__, iova, size, ret);
 	return ret;
 }
+
+int pkvm_domain_sync(void *root, unsigned long iova, size_t size)
+{
+	u64 root_gpa = virt_to_phys(root);
+	int ret;
+
+	ret = pkvm_hypercall(iommu_domain_sync, root_gpa, iova, size);
+	if (ret)
+		pr_err("%s: domain[root_pa: %llx] sync[iova: %lx, size: %zx] failed (err=%d)\n",
+		       __func__, root_gpa, iova, size, ret);
+	return ret;
+}
