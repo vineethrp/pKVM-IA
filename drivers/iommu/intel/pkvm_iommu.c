@@ -448,10 +448,10 @@ int pkvm_domain_map(void *root, int nid, unsigned long iova,
 	return ret;
 }
 
-int pkvm_domain_unmap(void *root, unsigned long iova, size_t size)
+int pkvm_domain_unmap(void *root, unsigned long iova, size_t size, bool sync)
 {
 	int ret = pkvm_hypercall(iommu_domain_unmap, virt_to_phys(root),
-				 iova, size);
+				 iova, size, sync);
 
 	if (ret)
 		pr_err("%s: domain unmap[iova: %lx, size: %zx] failed (err=%d)\n",
