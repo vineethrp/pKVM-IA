@@ -45,6 +45,7 @@ struct intel_iommu;
 struct dmar_domain;
 struct device_domain_info;
 struct pkvm_device;
+struct irte;
 
 #ifdef CONFIG_PKVM_INTEL
 PKVM_DECLARE(int, pkvm_prepare_iommus,
@@ -84,6 +85,7 @@ int pkvm_domain_map(void *root, int nid, unsigned long iova,
 		    gfp_t gfp);
 int pkvm_domain_unmap(void *root, unsigned long iova, size_t size, bool sync);
 int pkvm_domain_sync(void *root, unsigned long iova, size_t size);
+int pkvm_modify_irte(struct intel_iommu *iommu, int index, const struct irte *irte_modified);
 
 #else /* __PKVM_HYP__ */
 /* TODO: Make this a dynamic value. */
@@ -174,6 +176,7 @@ int pkvm_iommu_domain_map(struct iommu_domain_map_data *in,
 int pkvm_iommu_domain_unmap(u64 root_gpa, unsigned long iova, size_t size,
 			    bool sync);
 int pkvm_iommu_domain_sync(u64 root_gpa, unsigned long iova, size_t size);
+int pkvm_iommu_modify_irte(struct modify_irte_data *data);
 #endif /* !__PKVM_HYP__ */
 #else /* !CONFIG_PKVM_INTEL */
 static inline int pkvm_iec_flush(struct intel_iommu *iommu, bool global,
@@ -235,6 +238,11 @@ static inline int pkvm_domain_unmap(void *root, unsigned long iova,
 }
 static inline int pkvm_domain_sync(void *root, unsigned long iova,
 				   size_t size)
+{
+	return -EOPNOTSUPP;
+}
+static inline int pkvm_modify_irte(struct intel_iommu *iommu, int index,
+				   const struct irte *irte_modified)
 {
 	return -EOPNOTSUPP;
 }

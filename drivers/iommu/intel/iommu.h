@@ -822,6 +822,7 @@ struct intel_iommu {
 	struct q_inval _qi; /* Queued invalidation info */
 	struct q_inval *qi; /* Pointer to _qi. Enables host code re-use */
 	struct iommu_flush flush;
+	struct irte *ir_table; /* VA of hypervisor-protected interrupt remapping table */
 	struct root_entry *root_entry;
 	/*
 	 * Virtual address of page donated by host for constructing
