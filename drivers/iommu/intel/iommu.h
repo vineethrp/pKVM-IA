@@ -813,6 +813,7 @@ struct intel_iommu {
 	u32 vgsts; /* Virtual GSTS register */
 	u64 viqa; /* Virtual IQA register */
 	u64 vrta; /* Virtual RTA register */
+	u64 virta; /* Virtual IRTA register */
 	u16 segment;
 	bool scalable_mode;
 	int seq_id; /* sequence id of the iommu */
