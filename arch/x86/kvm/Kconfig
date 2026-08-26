@@ -134,6 +134,7 @@ config PKVM_INTEL
 	depends on PKVM_X86 && KVM_INTEL=y
 	depends on INTEL_IOMMU
 	depends on IRQ_REMAP
+	depends on BLK_DEV_FD=n
 	help
 	  Provides support for pKVM on Intel processors.
 
