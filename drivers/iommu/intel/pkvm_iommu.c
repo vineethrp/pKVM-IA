@@ -123,6 +123,18 @@ int __init pkvm_host_prepare_iommu(void)
 			goto out;
 		}
 
+		/* pKVM requires x2APIC and expects EIM and IR support */
+		if (!ecap_eim_support(iommu->ecap)) {
+			pr_warn("iommu%d: Extended Interrupt mode not supported!\n", iommu->seq_id);
+			ret = -EOPNOTSUPP;
+			goto out;
+		}
+		if (!ecap_ir_support(iommu->ecap)) {
+			pr_warn("iommu%d: Interrupt Remapping not supported!\n", iommu->seq_id);
+			ret = -EOPNOTSUPP;
+			goto out;
+		}
+
 		info = &infos[nr_iommus++];
 		info->reg_phys = iommu->reg_phys;
 		info->reg_size = iommu->reg_size;
