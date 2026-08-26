@@ -128,6 +128,7 @@ struct intel_iommu *iommu_from_phys(u64 phys);
 
 bool is_dev_in_satc(u16 segment, u16 bdf);
 bool pkvm_iommu_superpages_enabled(void);
+bool pkvm_iommu_paging_structure_coherency(void);
 
 int pkvm_iommu_domain_init(void);
 void pkvm_iommu_pgtable_init(struct dmar_domain *domain,
