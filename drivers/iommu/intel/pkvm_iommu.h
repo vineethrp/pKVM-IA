@@ -32,6 +32,7 @@ struct pkvm_iommu_info {
 	u64 ecap;
 	u16 segment;
 	bool scalable_mode;
+	bool superpage_enabled;
 	int seq_id;
 	int agaw;
 	int msagaw;
@@ -116,6 +117,7 @@ static inline bool iommu_supports_4levels(void)
 struct intel_iommu *iommu_from_phys(u64 phys);
 
 bool is_dev_in_satc(u16 segment, u16 bdf);
+bool pkvm_iommu_superpages_enabled(void);
 
 int pkvm_iommu_domain_init(void);
 struct dmar_domain *
