@@ -86,6 +86,8 @@ int pkvm_domain_map(void *root, int nid, unsigned long iova,
 int pkvm_domain_unmap(void *root, unsigned long iova, size_t size, bool sync);
 int pkvm_domain_sync(void *root, unsigned long iova, size_t size);
 int pkvm_modify_irte(struct intel_iommu *iommu, int index, const struct irte *irte_modified);
+int pkvm_write_iommu_msi(struct intel_iommu *iommu, u32 offset, u32 data,
+			 u32 addr, u32 uaddr);
 
 #else /* __PKVM_HYP__ */
 /* TODO: Make this a dynamic value. */
@@ -161,6 +163,7 @@ int pkvm_intel_iommu_init(void);
 
 int pkvm_iommu_mmio_read(u64 phys, int len, u64 *val);
 int pkvm_iommu_mmio_write(u64 phys, int len, u64 val);
+int pkvm_iommu_msi_write(u64 phys, u32 offset, u32 data, u32 addr, u32 uaddr);
 int pkvm_iommu_iec_flush(u64 phys, int index, int mask, bool global);
 int pkvm_iommu_clear_ce(struct clear_ce_data *data);
 int pkvm_iommu_set_lm_ce(struct set_lm_ce_data *in, struct set_lm_ce_data *out);
@@ -243,6 +246,11 @@ static inline int pkvm_domain_sync(void *root, unsigned long iova,
 }
 static inline int pkvm_modify_irte(struct intel_iommu *iommu, int index,
 				   const struct irte *irte_modified)
+{
+	return -EOPNOTSUPP;
+}
+static inline int pkvm_write_iommu_msi(struct intel_iommu *iommu, u32 offset, u32 data,
+				       u32 addr, u32 uaddr)
 {
 	return -EOPNOTSUPP;
 }
