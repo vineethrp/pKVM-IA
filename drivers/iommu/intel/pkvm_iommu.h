@@ -123,6 +123,7 @@ int init_pt_domain(void);
 
 bool is_dev_in_satc(u16 segment, u16 bdf);
 bool pkvm_iommu_superpages_enabled(void);
+bool pkvm_iommu_paging_structure_coherency(void);
 
 void pkvm_iommu_pgtable_init(struct dmar_domain *domain,
 			     unsigned int allowed_pgsz);

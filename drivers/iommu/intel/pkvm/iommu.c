@@ -46,9 +46,25 @@ static unsigned int nr_satc_devs;
 static struct intel_iommu iommus[PKVM_MAX_IOMMU_NUM];
 static unsigned int nr_iommus;
 
+/*
+ * Flag denoting if all IOMMUs in the system have page walk coherency support.
+ * This is needed to decide whether to flush cpu caches on host ept updates as
+ * pKVM uses host ept as the second stage page table when host configures device
+ * for passthrough mode. IOMMUs that doesn't have page walk coherency support
+ * needs the pagetable updates to be reflected in memory and hence we need to
+ * flush cpu caches on host ept update if one or more IOMMUs doesn't have page
+ * walk coherency support.
+ */
+static bool iommu_paging_structure_coherent = true;
+
 bool pkvm_iommu_superpages_enabled(void)
 {
 	return iommu_superpages_enabled;
+}
+
+bool pkvm_iommu_paging_structure_coherency(void)
+{
+	return iommu_paging_structure_coherent;
 }
 
 bool is_dev_in_satc(u16 segment, u16 bdf)
@@ -859,6 +875,7 @@ int __init pkvm_prepare_iommus(const struct intel_iommu_info *infos,
 				 BIT(PG_LEVEL_1G);
 	unsigned int pglvl_mask = IOMMU_PGT_4LEVEL |
 				  IOMMU_PGT_5LEVEL;
+	bool paging_structure_coherent = true;
 	unsigned int i, j;
 
 	if (!infos || !count || count > ARRAY_SIZE(iommus) || nr_iommus ||
@@ -878,6 +895,9 @@ int __init pkvm_prepare_iommus(const struct intel_iommu_info *infos,
 		    info->reg_phys + info->reg_size < info->reg_phys ||
 		    info->superpage_enabled != infos[0].superpage_enabled)
 			return -EINVAL;
+
+		paging_structure_coherent &= info->scalable_mode ?
+			ecap_smpwc(info->ecap) : ecap_coherent(info->ecap);
 
 		unit_pglvl_mask = cap_sagaw(info->cap) &
 				  (IOMMU_PGT_4LEVEL |
@@ -936,6 +956,7 @@ int __init pkvm_prepare_iommus(const struct intel_iommu_info *infos,
 	iommu_pglvl_mask = pglvl_mask;
 	iommu_pgsz_mask = pgsz_mask;
 	iommu_superpages_enabled = infos[0].superpage_enabled;
+	iommu_paging_structure_coherent = paging_structure_coherent;
 	return 0;
 }
 
