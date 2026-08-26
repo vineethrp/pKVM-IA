@@ -25,6 +25,7 @@ struct intel_iommu_info {
 	u64 ecap;
 	u16 segment;
 	bool scalable_mode;
+	bool superpage_enabled;
 	int seq_id;
 	int agaw;
 	int msagaw;
@@ -109,6 +110,7 @@ struct intel_iommu *iommu_from_phys(unsigned long phys);
 int init_pt_domain(void);
 
 bool is_dev_in_satc(u16 segment, u16 bdf);
+bool pkvm_iommu_superpages_enabled(void);
 
 struct dmar_domain *pkvm_alloc_iommu_domain(struct intel_iommu *iommu,
 					    phys_addr_t root, u8 agaw,

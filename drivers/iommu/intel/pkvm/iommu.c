@@ -17,6 +17,7 @@
  */
 unsigned int iommu_pgsz_mask;
 unsigned int iommu_pglvl_mask;
+static bool iommu_superpages_enabled;
 
 /* GCMD bits that handle enabling/disabling of IOMMU features */
 #define DMAR_GSTS_EN_BITS	(DMA_GCMD_TE | DMA_GCMD_QIE | DMA_GCMD_IRE | DMA_GCMD_CFI)
@@ -32,6 +33,11 @@ static unsigned int nr_satc_devs;
 
 static struct intel_iommu iommus[PKVM_MAX_IOMMU_NUM];
 static unsigned int nr_iommus;
+
+bool pkvm_iommu_superpages_enabled(void)
+{
+	return iommu_superpages_enabled;
+}
 
 bool is_dev_in_satc(u16 segment, u16 bdf)
 {
@@ -461,6 +467,9 @@ int __init pkvm_prepare_iommus(const struct intel_iommu_info *infos,
 	    satc_count > ARRAY_SIZE(satc_devs) || (satc_count && !satc))
 		return -EINVAL;
 
+	if (!infos[0].superpage_enabled)
+		pgsz_mask = BIT(PG_LEVEL_4K);
+
 	for (i = 0; i < count; i++) {
 		const struct intel_iommu_info *info = &infos[i];
 		unsigned int unit_pgsz_mask = BIT(PG_LEVEL_4K);
@@ -468,7 +477,8 @@ int __init pkvm_prepare_iommus(const struct intel_iommu_info *infos,
 
 		if (!info->reg_phys || !PAGE_ALIGNED(info->reg_phys) ||
 		    !info->reg_size || !PAGE_ALIGNED(info->reg_size) ||
-		    info->reg_phys + info->reg_size < info->reg_phys)
+		    info->reg_phys + info->reg_size < info->reg_phys ||
+		    info->superpage_enabled != infos[0].superpage_enabled)
 			return -EINVAL;
 
 		unit_pglvl_mask = cap_sagaw(info->cap) &
@@ -526,6 +536,7 @@ int __init pkvm_prepare_iommus(const struct intel_iommu_info *infos,
 	nr_satc_devs = satc_count;
 	iommu_pglvl_mask = pglvl_mask;
 	iommu_pgsz_mask = pgsz_mask;
+	iommu_superpages_enabled = infos[0].superpage_enabled;
 	return 0;
 }
 
