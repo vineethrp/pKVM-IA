@@ -565,5 +565,5 @@ int pkvm_intel_iommu_init(void)
 			return ret;
 	}
 
-	return 0;
+	return init_pt_domain();
 }

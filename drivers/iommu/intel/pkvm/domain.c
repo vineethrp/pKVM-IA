@@ -6,12 +6,35 @@
 #include <asm/pkvm_spinlock.h>
 #include "pkvm.h"
 #include "pkvm/debug.h"
+#include "pkvm/vmx/ept.h"
 #include "../iommu.h"
 
 static DEFINE_HASHTABLE(iommu_domain_hasht, 8);
 static DECLARE_BITMAP(iommu_domains_bitmap, PKVM_MAX_DOMAIN_NUM);
 static struct dmar_domain iommu_domains[PKVM_MAX_DOMAIN_NUM];
 static DEFINE_PKVM_SPINLOCK(iommu_domain_lock);
+
+/*
+ * Passthrough domain for implementing passthrough (identity) mode for the host,
+ * signified by the default DID (FLPT_DEFAULT_DID). A real passthrough mode
+ * (no translation) would allow devices to access all physical memory. So model
+ * passthrough mode as a second-stage domain backed by the host EPT instead.
+ */
+static struct dmar_domain pt_domain;
+
+int init_pt_domain(void)
+{
+	int level = pkvm_host_ept_level();
+
+	if (level < 2 || level > 6)
+		return -EINVAL;
+
+	pt_domain.root_pa = pkvm_host_ept_root();
+	pt_domain.agaw = level - 2;
+	pkvm_spin_lock_init(&pt_domain.lock);
+
+	return 0;
+}
 
 static struct dmar_domain *__pkvm_get_iommu_domain_locked(phys_addr_t root, bool inc_ref)
 {
@@ -44,12 +67,13 @@ struct dmar_domain *pkvm_get_iommu_domain(phys_addr_t root, u16 did,
 {
 	struct dmar_domain *domain;
 
-	if (did == FLPT_DEFAULT_DID)
-		return NULL;
-
-	pkvm_spin_lock(&iommu_domain_lock);
-	domain = __pkvm_get_iommu_domain_locked(root, true);
-	pkvm_spin_unlock(&iommu_domain_lock);
+	if (did == FLPT_DEFAULT_DID) {
+		domain = &pt_domain;
+	} else {
+		pkvm_spin_lock(&iommu_domain_lock);
+		domain = __pkvm_get_iommu_domain_locked(root, true);
+		pkvm_spin_unlock(&iommu_domain_lock);
+	}
 
 	if (domain && !iommu_domain_compatible(iommu, domain)) {
 		pkvm_err("%s: domain[root:%llx] is incompatible with iommu%d\n",
@@ -63,6 +87,9 @@ struct dmar_domain *pkvm_get_iommu_domain(phys_addr_t root, u16 did,
 
 void pkvm_put_iommu_domain(struct dmar_domain *domain)
 {
+	if (domain == &pt_domain)
+		return;
+
 	WARN_ON_ONCE(atomic_dec_if_positive(&domain->refcount) <= 0);
 }
 

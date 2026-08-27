@@ -103,6 +103,8 @@ static inline bool iommu_supports_4levels(void)
 
 struct intel_iommu *iommu_from_phys(unsigned long phys);
 
+int init_pt_domain(void);
+
 bool is_dev_in_satc(u16 segment, u16 bdf);
 
 struct dmar_domain *pkvm_alloc_iommu_domain(phys_addr_t root, u8 agaw,
