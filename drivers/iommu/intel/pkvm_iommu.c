@@ -367,14 +367,16 @@ int pkvm_pasid_teardown(struct device_domain_info *info, u32 pasid)
 	return pkvm_hypercall_in(iommu_pasid_teardown, &d);
 }
 
-int pkvm_alloc_domain(void *root, u8 agaw, bool use_first_level)
+int pkvm_alloc_domain(struct intel_iommu *iommu, void *root, u8 agaw,
+		      bool use_first_level)
 {
 	int ret;
 
-	ret = pkvm_hypercall(iommu_alloc_domain, virt_to_phys(root), agaw,
-			     use_first_level);
+	ret = pkvm_hypercall(iommu_alloc_domain, iommu->reg_phys,
+			     virt_to_phys(root), agaw, use_first_level);
 	if (ret)
-		pr_err("%s: pkvm failed to alloc domain (err=%d)\n", __func__, ret);
+		pr_err("%s: pkvm failed to alloc domain on iommu%d (err=%d)\n",
+		       __func__, iommu->seq_id, ret);
 
 	return ret;
 }

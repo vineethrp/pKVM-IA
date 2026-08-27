@@ -619,11 +619,13 @@ struct dmar_domain {
 	 *   3: level 5 57-bit
 	 */
 	u8 agaw;
+	u8 iova_bits;
 	u8 use_first_level:1;		/* DMA translation for the domain goes
 					 * through the first level page table,
 					 * otherwise, goes through the second
 					 * level.
 					 */
+	unsigned int pgsz_mask;
 	atomic_t refcount;
 	unsigned int index;
 	struct hlist_node hnode;
