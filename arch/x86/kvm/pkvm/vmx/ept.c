@@ -191,6 +191,12 @@ static void host_ept_flush_tlb(struct pkvm_pgtable *pgt,
 	}
 
 	/*
+	 * The host EPT is also the page table of the protected IOMMU passthrough
+	 * domain, so flush the IOMMU translation caches for this range as well.
+	 */
+	pkvm_iommu_pt_flush(vaddr, size);
+
+	/*
 	 * Start to wait for all vCPUs once all vCPUs are kicked to make the
 	 * waiting overhead overlapping a bit with the kicking.
 	 */

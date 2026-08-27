@@ -125,6 +125,7 @@ void pkvm_remove_iommu_device(struct pkvm_device *device);
 
 struct cache_tag *pkvm_alloc_cache_tag(void);
 void pkvm_free_cache_tag(struct cache_tag *cache_tag);
+void pkvm_iommu_pt_flush(unsigned long paddr, unsigned long size);
 
 int pkvm_intel_iommu_init(void);
 

@@ -39,6 +39,12 @@ int init_pt_domain(void)
 	return 0;
 }
 
+void pkvm_iommu_pt_flush(unsigned long paddr, unsigned long size)
+{
+	if (pt_domain.qi_batch)
+		cache_tag_flush_range(&pt_domain, paddr, paddr + size - 1, 0);
+}
+
 static struct dmar_domain *__pkvm_get_iommu_domain_locked(phys_addr_t root, bool inc_ref)
 {
 	struct dmar_domain *domain;
