@@ -661,12 +661,31 @@ static int __check_pgstate(struct pkvm_pgtable *pgt, unsigned long vaddr,
 	return pkvm_pgtable_walk(pgt, vaddr, size, &walker);
 }
 
+static enum pkvm_page_state host_get_mmio_page_state(struct pkvm_pgtable *pgt, void *ptep)
+{
+	if (pgt->pgt_ops->pte_annotated(ptep))
+		return PKVM_PAGE_NONE;
+
+	return pgt->pgt_ops->pte_pgstate(ptep);
+}
+
 static enum pkvm_page_state guest_get_page_state(struct pkvm_pgtable *pgt, void *ptep)
 {
 	if (!pgt->pgt_ops->pte_present(ptep))
 		return PKVM_PAGE_NONE;
 
 	return pgt->pgt_ops->pte_pgstate(ptep);
+}
+
+static int check_host_mmio_pgstate(unsigned long phys, unsigned long size,
+				   enum pkvm_page_state expected_state)
+{
+	struct check_walk_data data = {
+		.expected_state = expected_state,
+		.get_page_state = host_get_mmio_page_state,
+	};
+
+	return __check_pgstate(&host_mmu, phys, size, &data);
 }
 
 static int check_guest_pgstate(struct pkvm_vm *pkvm_vm,
@@ -1367,6 +1386,58 @@ out:
 	 * hypervisor. So any error here means a pKVM bug.
 	 */
 	BUG_ON(ret);
+}
+
+/**
+ * pkvm_host_donate_hyp_mmio() - Donate MMIO pages from host to hypervisor
+ * @phys:	Physical address of the MMIO region to donate.
+ * @size:	Size of the MMIO region to donate.
+ *
+ * This operation transfers ownership of the MMIO pages in range
+ * [@phys, @phys + @size) from the host to the hypervisor thereby revoking host
+ * access.
+ * @phys and @size are required to be PAGE_SIZE aligned (@size is also required
+ * to be non-zeroed value) to make sure the caller is aware that only PAGE_SIZE
+ * aligned memory range can be donated.
+ *
+ * Returns: 0 on success, or a negative error code on failure.
+ */
+int pkvm_host_donate_hyp_mmio(unsigned long phys, unsigned long size)
+{
+	int ret;
+
+	if (!is_valid_pa_range(phys, size, true))
+		return -EINVAL;
+
+	if (!is_mmio_range(phys, size))
+		return -EINVAL;
+
+	pkvm_host_mmu_lock();
+
+	ret = check_host_mmio_pgstate(phys, size, PKVM_PAGE_OWNED);
+	if (ret)
+		goto unlock;
+
+	/* The vaddr == phys for the host MMU. */
+	ret = pkvm_pgtable_set_owner(&host_mmu, phys, size, PKVM_ID_HYP);
+	if (ret)
+		goto unlock;
+
+	ret = pkvm_hyp_mmu_map((unsigned long)__pkvm_va(phys), phys, size,
+			       (u64)pgprot_val(PAGE_KERNEL_IO_NOCACHE));
+	if (ret) {
+		WARN_ON(ret != -ENOMEM);
+		/*
+		 * TODO: clean up on failure: unmap any pages we've mapped in
+		 * the hyp mmu (if mapping failed in the middle) and restore
+		 * host ownership.
+		 * This would require, in particular, implementing TLB shootdown
+		 * for the hyp mmu.
+		 */
+	}
+unlock:
+	pkvm_host_mmu_unlock();
+	return ret;
 }
 
 /**
