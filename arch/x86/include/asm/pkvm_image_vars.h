@@ -35,6 +35,8 @@ PKVM_ALIAS(__trace_bprintk);
 
 #ifdef CONFIG_DYNAMIC_DEBUG_CORE
 PKVM_ALIAS(__dynamic_pr_debug);
+/* pr_debug() may dump the stack when the dynamic debug stack flag is set. */
+PKVM_ALIAS(dump_stack);
 #endif
 
 PKVM_ALIAS(___ratelimit);
