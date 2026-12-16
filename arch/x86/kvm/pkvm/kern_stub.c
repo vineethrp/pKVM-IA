@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0
+#include <linux/bug.h>
+#include <linux/panic.h>
 #include <linux/smp.h>
 #include "kern_stub.h"
 
 void warn_thunk_thunk(void) {}
+
+void panic(const char *fmt, ...)
+{
+	BUG();
+}
 
 #ifdef CONFIG_DEBUG_PREEMPT
 unsigned int debug_smp_processor_id(void)
