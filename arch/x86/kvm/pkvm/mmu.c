@@ -227,7 +227,8 @@ static void set_host_mem_pgstate(unsigned long phys, unsigned long size,
 }
 
 static int check_host_mem_pgstate_mask(unsigned long phys, unsigned long size,
-				       u64 states, enum pkvm_owner_id owner)
+				       u64 states, enum pkvm_owner_id owner,
+				       bool check_zero_refcnt)
 {
 	if (!is_memory_range(phys, size))
 		return -EINVAL;
@@ -237,6 +238,8 @@ static int check_host_mem_pgstate_mask(unsigned long phys, unsigned long size,
 			return -EPERM;
 		if (page->owner != owner)
 			return -EPERM;
+		if (check_zero_refcnt && page->refcount)
+			return -EPERM;
 	}
 
 	return 0;
@@ -244,9 +247,11 @@ static int check_host_mem_pgstate_mask(unsigned long phys, unsigned long size,
 
 static int check_host_mem_pgstate(unsigned long phys, unsigned long size,
 				  enum pkvm_page_state state,
-				  enum pkvm_owner_id owner)
+				  enum pkvm_owner_id owner,
+				  bool check_zero_refcnt)
 {
-	return check_host_mem_pgstate_mask(phys, size, 1 << state, owner);
+	return check_host_mem_pgstate_mask(phys, size, 1 << state, owner,
+					   check_zero_refcnt);
 }
 
 static u64 host_mmu_pte_prot_rwx(bool mmio)
@@ -296,15 +301,18 @@ static int verify_host_mmu_pgstate_walker(struct pkvm_pgtable_visit_ctx *ctx,
 				 */
 				BUG_ON(check_host_mem_pgstate(phys, size,
 							      PKVM_PAGE_SHARED_BORROWED,
-							      PKVM_ID_HYP));
+							      PKVM_ID_HYP, true));
 			} else {
 				/*
 				 * Mapped host-owned memory pages must already be effectively set
 				 * to the desired state (PKVM_PAGE_OWNED, PKVM_ID_HOST), since
 				 * corresponding pkvm_page struct fields are zero-initialized.
+				 *
+				 * Page refcounts are expected to be zero, since the host is not
+				 * requesting DMA-mapping its pages at this point yet.
 				 */
 				BUG_ON(check_host_mem_pgstate(phys, size, PKVM_PAGE_OWNED,
-							      PKVM_ID_HOST));
+							      PKVM_ID_HOST, true));
 			}
 		}
 	} else {
@@ -323,9 +331,12 @@ static int verify_host_mmu_pgstate_walker(struct pkvm_pgtable_visit_ctx *ctx,
 			/*
 			 * Unmapped (hyp-owned) memory pages ownership must already be
 			 * set up by host_mmu_unmap().
+			 *
+			 * Page refcounts may already be non-zero, as the hypervisor is
+			 * already using its pages for allocating page tables.
 			 */
 			BUG_ON(check_host_mem_pgstate(phys, size, PKVM_PAGE_NONE,
-						      PKVM_ID_HYP));
+						      PKVM_ID_HYP, false));
 		} else if (is_pvmfw_range(phys, size)) {
 			/*
 			 * pvmfw pages ownership must already be set up by
@@ -518,7 +529,7 @@ static int host_reclaim_guest_walker(struct pkvm_pgtable_visit_ctx *ctx,
 	case PKVM_PAGE_OWNED:
 		BUG_ON(!pkvm_is_protected_vm(kvm));
 		BUG_ON(check_host_mem_pgstate(phys, size, PKVM_PAGE_NONE,
-					      PKVM_ID_GUEST));
+					      PKVM_ID_GUEST, true));
 		/*
 		 * This must be a protected VM's page. Clear its contents
 		 * before returning it to host.
@@ -528,7 +539,7 @@ static int host_reclaim_guest_walker(struct pkvm_pgtable_visit_ctx *ctx,
 	case PKVM_PAGE_SHARED_OWNED:
 		BUG_ON(!pkvm_is_protected_vm(kvm));
 		BUG_ON(check_host_mem_pgstate(phys, size, PKVM_PAGE_SHARED_BORROWED,
-					      PKVM_ID_GUEST));
+					      PKVM_ID_GUEST, true));
 		/*
 		 * Still must be a protected VM's page, but already shared
 		 * with the host => no need to clear.
@@ -537,7 +548,7 @@ static int host_reclaim_guest_walker(struct pkvm_pgtable_visit_ctx *ctx,
 	case PKVM_PAGE_SHARED_BORROWED:
 		BUG_ON(pkvm_is_protected_vm(kvm));
 		BUG_ON(check_host_mem_pgstate(phys, size, PKVM_PAGE_SHARED_OWNED,
-					      PKVM_ID_HOST));
+					      PKVM_ID_HOST, false));
 		break;
 	default:
 		BUG();
@@ -708,7 +719,7 @@ static int __check_guest_host_state(unsigned long gpa, unsigned long hpa,
 				    host_state == PKVM_PAGE_SHARED_OWNED) ?
 				   PKVM_ID_HOST : PKVM_ID_GUEST;
 
-	return check_host_mem_pgstate(hpa, size, host_state, owner);
+	return check_host_mem_pgstate(hpa, size, host_state, owner, false);
 }
 
 static int check_guest_host_state(struct pkvm_vm *pkvm_vm,
@@ -1219,7 +1230,7 @@ int pkvm_host_donate_hyp(unsigned long phys, unsigned long size, bool clear)
 
 	pkvm_host_mmu_lock();
 
-	ret = check_host_mem_pgstate(phys, size, PKVM_PAGE_OWNED, PKVM_ID_HOST);
+	ret = check_host_mem_pgstate(phys, size, PKVM_PAGE_OWNED, PKVM_ID_HOST, true);
 	if (ret)
 		goto unlock;
 
@@ -1281,7 +1292,7 @@ int pkvm_host_donate_hyp_share_ro(unsigned long phys, unsigned long size, bool c
 
 	pkvm_host_mmu_lock();
 
-	ret = check_host_mem_pgstate(phys, size, PKVM_PAGE_OWNED, PKVM_ID_HOST);
+	ret = check_host_mem_pgstate(phys, size, PKVM_PAGE_OWNED, PKVM_ID_HOST, true);
 	if (ret)
 		goto unlock;
 
@@ -1360,7 +1371,8 @@ void pkvm_hyp_donate_host(unsigned long phys, unsigned long size, bool clear)
 
 	pkvm_host_mmu_lock();
 
-	ret = check_host_mem_pgstate_mask(phys, size, expected_pgstates, PKVM_ID_HYP);
+	ret = check_host_mem_pgstate_mask(phys, size, expected_pgstates, PKVM_ID_HYP,
+					  false);
 	if (ret)
 		goto unlock;
 
@@ -1530,7 +1542,8 @@ void pkvm_host_unshare_hyp(unsigned long phys, unsigned long size)
 
 	pkvm_host_mmu_lock();
 
-	ret = check_host_mem_pgstate(phys, size, PKVM_PAGE_SHARED_OWNED, PKVM_ID_HOST);
+	ret = check_host_mem_pgstate(phys, size, PKVM_PAGE_SHARED_OWNED, PKVM_ID_HOST,
+				     false);
 	if (ret)
 		goto unlock;
 
@@ -1601,7 +1614,7 @@ int pkvm_host_donate_guest(struct kvm_vcpu *vcpu, unsigned long gpa,
 	pkvm_host_mmu_lock();
 	pkvm_guest_mmu_lock(pkvm_vm);
 
-	ret = check_host_mem_pgstate(hpa, size, PKVM_PAGE_OWNED, PKVM_ID_HOST);
+	ret = check_host_mem_pgstate(hpa, size, PKVM_PAGE_OWNED, PKVM_ID_HOST, true);
 	if (ret)
 		goto unlock;
 
@@ -1921,4 +1934,118 @@ unlock:
 	pkvm_host_mmu_unlock();
 
 	return ret;
+}
+
+/**
+ * pkvm_host_use_dma() - Pin host pages to be used for DMA.
+ * @phys:	Physical address of the memory region to pin.
+ * @size:	Size of the memory region to pin.
+ *
+ * Validates if the host is allowed to use the pages in range [@phys, @phys + @size)
+ * for DMA, and if so, pins those pages, i.e. increments their refcounts in the
+ * pkvm vmemmap, to indicate that the pages are used by the host for DMA. This will
+ * disallow donating those pages, thus ensuring protection of pVM memory and
+ * hypervisor memory from DMA from devices controlled by the host.
+ *
+ * Both PKVM_PAGE_OWNED and PKVM_PAGE_SHARED_OWNED pages (host owner) are
+ * accepted. SHARED_OWNED pages are already protected against guest donation by
+ * their page state, but the refcount is incremented for symmetry.
+ *
+ * Returns: 0 on success, or a negative error code on failure.
+ */
+int pkvm_host_use_dma(unsigned long phys, unsigned long size)
+{
+	int ret;
+
+	if (!is_valid_pa_range(phys, size, true))
+		return -EINVAL;
+
+	pkvm_host_mmu_lock();
+
+	if (is_memory_range(phys, size)) {
+		ret = check_host_mem_pgstate_mask(phys, size,
+						  BIT(PKVM_PAGE_OWNED) |
+						  BIT(PKVM_PAGE_SHARED_OWNED),
+						  PKVM_ID_HOST, false);
+		if (ret)
+			goto unlock;
+
+		for_each_pkvm_page(page, phys, size)
+			pkvm_page_ref_inc(page);
+	} else if (is_mmio_range(phys, size)) {
+		unsigned long addr;
+		u64 prot;
+
+		/*
+		 * Host may need to DMA-map reserved memory (e.g. RMRRs on Intel)
+		 * which is treated as MMIO by pKVM. Allow it, as long as the host is
+		 * allowed to access this memory. Cannot pin it, since MMIO pages are
+		 * not tracked in pkvm's vmemmap and thus have no refcount. Instead,
+		 * taint these pages by marking them as shared borrowed, thus
+		 * permanently prevent donating these pages later.
+		 */
+		for (addr = phys; addr < phys + size; addr += PAGE_SIZE) {
+			ret = check_host_mmio_pgstate(addr, PAGE_SIZE,
+						      PKVM_PAGE_SHARED_BORROWED);
+			/* Page already borrowed */
+			if (!ret)
+				continue;
+			ret = check_host_mmio_pgstate(addr, PAGE_SIZE, PKVM_PAGE_OWNED);
+			if (ret)
+				goto unlock;
+		}
+
+		prot = host_mmu.pgt_ops->pte_mk_pgstate(PKVM_PAGE_SHARED_BORROWED) |
+		       host_mmu_pte_prot_rwx(true);
+
+		ret = pkvm_pgtable_map(&host_mmu, phys, phys, size, prot, NULL);
+		WARN_ON_ONCE(ret && ret != -ENOMEM);
+	} else {
+		/*
+		 * For simplicity don't support DMA-mapping a range which is a mix of
+		 * both normal and reserved/MMIO pages.
+		 */
+		ret = -EINVAL;
+	}
+unlock:
+	pkvm_host_mmu_unlock();
+
+	return ret;
+}
+
+/**
+ * pkvm_host_unuse_dma() - Unpin host pages that were previously pinned for DMA.
+ * @phys:	Physical address of the memory region to unpin.
+ * @size:	Size of the memory region to unpin.
+ *
+ * Unpins the pages in range [@phys, @phys + @size) that were previously pinned
+ * via pkvm_host_use_dma(). Once pkvm_host_unuse_dma() is called for the given
+ * page as many times as pkvm_host_use_dma() was called for it, its refcount
+ * drops back to zero, indicating that the page is not used for the host DMA
+ * anymore and thus is allowed to be donated.
+ */
+void pkvm_host_unuse_dma(unsigned long phys, unsigned long size)
+{
+	if (WARN_ON_ONCE(!is_valid_pa_range(phys, size, true)))
+		return;
+
+	if (is_mmio_range(phys, size))
+		return;
+
+	if (WARN_ON_ONCE(!is_memory_range(phys, size)))
+		return;
+
+	pkvm_host_mmu_lock();
+
+	/* Stay paranoid */
+	if (WARN_ON_ONCE(check_host_mem_pgstate_mask(phys, size,
+						     BIT(PKVM_PAGE_OWNED) |
+						     BIT(PKVM_PAGE_SHARED_OWNED),
+						     PKVM_ID_HOST, false)))
+		goto unlock;
+
+	for_each_pkvm_page(page, phys, size)
+		pkvm_page_ref_dec(page);
+unlock:
+	pkvm_host_mmu_unlock();
 }
