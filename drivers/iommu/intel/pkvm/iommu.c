@@ -214,10 +214,10 @@ static int iommu_init(struct intel_iommu *iommu)
 	int ret;
 
 	iommu->reg = __pkvm_va(iommu->reg_phys);
-	ret = pkvm_hyp_mmu_map((unsigned long)iommu->reg, iommu->reg_phys,
-			       iommu->reg_size, (u64)pgprot_val(PAGE_KERNEL_IO_NOCACHE));
+
+	ret = pkvm_host_donate_hyp_mmio(iommu->reg_phys, PAGE_ALIGN(iommu->reg_size));
 	if (ret) {
-		pkvm_err("iommu%d: failed to map MMIO space in hyp(err=%d)\n",
+		pkvm_err("iommu%d: failed to donate MMIO space to hyp(err=%d)\n",
 			 iommu->seq_id, ret);
 		return ret;
 	}
