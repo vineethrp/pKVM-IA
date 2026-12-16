@@ -226,15 +226,14 @@ static void set_host_mem_pgstate(unsigned long phys, unsigned long size,
 	}
 }
 
-static int check_host_mem_pgstate(unsigned long phys, unsigned long size,
-				  enum pkvm_page_state state,
-				  enum pkvm_owner_id owner)
+static int check_host_mem_pgstate_mask(unsigned long phys, unsigned long size,
+				       u64 states, enum pkvm_owner_id owner)
 {
 	if (!is_memory_range(phys, size))
 		return -EINVAL;
 
 	for_each_pkvm_page(page, phys, size) {
-		if (page->host_state != state)
+		if (!((1 << page->host_state) & states))
 			return -EPERM;
 		if (page->owner != owner)
 			return -EPERM;
@@ -243,10 +242,23 @@ static int check_host_mem_pgstate(unsigned long phys, unsigned long size,
 	return 0;
 }
 
+static int check_host_mem_pgstate(unsigned long phys, unsigned long size,
+				  enum pkvm_page_state state,
+				  enum pkvm_owner_id owner)
+{
+	return check_host_mem_pgstate_mask(phys, size, 1 << state, owner);
+}
+
 static u64 host_mmu_pte_prot_rwx(bool mmio)
 {
 	return host_mmu.pgt_ops->calc_pte_perm(true, true, true) |
 	       host_mmu.pgt_ops->calc_pte_memtype(mmio);
+}
+
+static u64 host_mmu_pte_prot_ro(void)
+{
+	return host_mmu.pgt_ops->calc_pte_perm(true, false, false) |
+	       host_mmu.pgt_ops->calc_pte_memtype(false);
 }
 
 static int verify_host_mmu_pgstate_walker(struct pkvm_pgtable_visit_ctx *ctx,
@@ -357,15 +369,13 @@ static int host_mmu_map(unsigned long phys, unsigned long size, bool mmio)
 #ifndef CONFIG_PKVM_X86_DEBUG
 static int host_mmu_map_ro(unsigned long phys, unsigned long size)
 {
-	u64 prot = host_mmu.pgt_ops->calc_pte_perm(true, false, false) |
-		   host_mmu.pgt_ops->calc_pte_memtype(false);
-
 	BUG_ON(!is_memory_range(phys, size));
 
 	set_host_mem_pgstate(phys, size, PKVM_PAGE_SHARED_BORROWED, PKVM_ID_HYP);
 
 	/* The vaddr == phys for the host MMU */
-	return pkvm_pgtable_map(&host_mmu, phys, phys, size, prot, NULL);
+	return pkvm_pgtable_map(&host_mmu, phys, phys, size,
+				host_mmu_pte_prot_ro(), NULL);
 }
 #endif
 
@@ -1224,6 +1234,66 @@ unlock:
 }
 
 /**
+ * pkvm_host_donate_hyp_share_ro() - Donate host memory to the hypervisor and
+ *				     re-map it back as read-only.
+ * @phys:	Physical base address of the memory region to donate.
+ * @size:	Size of the memory region in bytes.
+ * @clear:	If true, zero-initialize the memory region during donation.
+ *
+ * This function transfers ownership of the physical memory range
+ * [@phys, @phys + @size) from the host to the hypervisor. While the hypervisor
+ * becomes the primary owner, the memory is mapped back into the host's page
+ * tables with read-only, non-executable permissions. This ensures the host can
+ * still read the data but is prevented from modifying it. The @phys and @size
+ * are required to be PAGE_SIZE aligned (@size is also required to be non-zeroed
+ * value).
+ *
+ * The owner ids of the donated pages are changed to PKVM_ID_HYP, and page
+ * states are updated to PKVM_PAGE_SHARED_BORROWED.
+ *
+ * Returns: 0 on success, or a negative error code on failure.
+ */
+int pkvm_host_donate_hyp_share_ro(unsigned long phys, unsigned long size, bool clear)
+{
+	int ret;
+
+	if (!is_valid_pa_range(phys, size, true))
+		return -EINVAL;
+
+	pkvm_host_mmu_lock();
+
+	ret = check_host_mem_pgstate(phys, size, PKVM_PAGE_OWNED, PKVM_ID_HOST);
+	if (ret)
+		goto unlock;
+
+	/*
+	 * The vaddr == phys for the host MMU.
+	 *
+	 * pkvm_pgtable_map() shouldn't fail here unless there is a bug. See also
+	 * comment in pkvm_host_donate_hyp().
+	 */
+	ret = pkvm_pgtable_map(&host_mmu, phys, phys, size,
+			       host_mmu_pte_prot_ro(), NULL);
+	BUG_ON(ret);
+
+	set_host_mem_pgstate(phys, size, PKVM_PAGE_SHARED_BORROWED, PKVM_ID_HYP);
+unlock:
+	pkvm_host_mmu_unlock();
+
+	if (!ret && clear) {
+		/*
+		 * No need to flush CPU cache, like what pkvm_clear_memory()
+		 * does, as the pKVM hypervisor doesn't access memory via
+		 * non-coherent DMA (actually there is no DMA in the pKVM
+		 * hypervisor).
+		 */
+		memset(__pkvm_va(phys), 0, size);
+	}
+
+	return ret;
+}
+
+/**
  * pkvm_hyp_donate_host() - Donate memory pages from hypervisor to host.
  * @phys:	Physical address of the memory region to donate.
  * @size:	Size of the memory region to donate.
@@ -1234,6 +1304,10 @@ unlock:
  * host to access those pages. The @phys and @size are required to be PAGE_SIZE
  * aligned (@size is also required to be non-zeroed value).
  *
+ * The pages may be either private to the hypervisor (PKVM_PAGE_NONE) or shared
+ * read-only with the host by pkvm_host_donate_hyp_share_ro()
+ * (PKVM_PAGE_SHARED_BORROWED).
+ *
  * The donated memory pages are mapped in the host mmu with read/write/exec
  * permission and WB memory type in the host mmu, with the page states being
  * updated to PKVM_PAGE_OWNED to indicate the ownership has been transferred to
@@ -1241,6 +1315,7 @@ unlock:
  */
 void pkvm_hyp_donate_host(unsigned long phys, unsigned long size, bool clear)
 {
+	u64 expected_pgstates = (1 << PKVM_PAGE_NONE) | (1 << PKVM_PAGE_SHARED_BORROWED);
 	void *va = __pkvm_va(phys);
 	int ret;
 
@@ -1249,12 +1324,24 @@ void pkvm_hyp_donate_host(unsigned long phys, unsigned long size, bool clear)
 		goto out;
 	}
 
+	/*
+	 * .pkvm.text is also hypervisor-owned and PKVM_PAGE_SHARED_BORROWED
+	 * (see host_mmu_map_ro()), so the page state check below cannot tell
+	 * it apart from pages donated by pkvm_host_donate_hyp_share_ro(). It
+	 * must never be given to the host, so reject it explicitly, before
+	 * clearing anything.
+	 */
+	if (WARN_ON(pkvm_text_overlaps_range(phys, size))) {
+		ret = -EPERM;
+		goto out;
+	}
+
 	if (clear)
 		pkvm_clear_memory(va, size);
 
 	pkvm_host_mmu_lock();
 
-	ret = check_host_mem_pgstate(phys, size, PKVM_PAGE_NONE, PKVM_ID_HYP);
+	ret = check_host_mem_pgstate_mask(phys, size, expected_pgstates, PKVM_ID_HYP);
 	if (ret)
 		goto unlock;
 
