@@ -211,11 +211,17 @@ int pkvm_intel_iommu_init(void)
 		int ret;
 
 		iommu->reg = __pkvm_va(iommu->reg_phys);
-		ret = pkvm_hyp_mmu_map((unsigned long)iommu->reg,
-				       iommu->reg_phys, iommu->reg_size,
-				       (u64)pgprot_val(PAGE_KERNEL_IO_NOCACHE));
+
+		/*
+		 * Take the register space away from the host and map it for the
+		 * hypervisor. From now on the host MMU fault handler rejects any
+		 * direct host access, so the host can only reach the registers
+		 * through the MMIO hypercalls.
+		 */
+		ret = pkvm_host_donate_hyp_mmio(iommu->reg_phys,
+						PAGE_ALIGN(iommu->reg_size));
 		if (ret) {
-			pkvm_err("iommu%d: failed to map MMIO: %d\n",
+			pkvm_err("iommu%d: failed to donate MMIO space to hyp: %d\n",
 				 iommu->seq_id, ret);
 			return ret;
 		}
