@@ -136,6 +136,14 @@ static inline bool is_pkvm_text_range(unsigned long phys, unsigned long size)
 	return phys >= start && phys + size <= end;
 }
 
+static inline bool pkvm_text_overlaps_range(unsigned long phys, unsigned long size)
+{
+	unsigned long start = __pkvm_pa_symbol(pkvm_sym(text_start));
+	unsigned long end = __pkvm_pa_symbol(pkvm_sym(text_end));
+
+	return phys < end && phys + size > start;
+}
+
 /*
  * !is_memory_range doesn't mean the range is mmio as it is possible to overlap
  * with memory, e.g., a memory-mmio mixed range.
