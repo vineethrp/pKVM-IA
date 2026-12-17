@@ -793,6 +793,7 @@ void vmx_clear_hlt(struct kvm_vcpu *vcpu);
 #include <asm/pkvm_redef.h>
 
 int __init vmx_pkvm_init(void);
+void __init vmx_pkvm_undo(void);
 PKVM_DECLARE(void, pkvm_host_vmexit_entry, (void));
 PKVM_DECLARE(int, pkvm_vmx_register_excp_handlers, (void));
 

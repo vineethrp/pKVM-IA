@@ -9909,7 +9909,7 @@ static void __init do_vmx_pkvm_init(void)
 #if IS_ENABLED(CONFIG_HYPERV)
 	if (enlightened_vmcs && enable_pkvm) {
 		pr_warn("pKVM cannot be enabled due to conflict with enlightened_vmcs!\n");
-		enable_pkvm = false;
+		vmx_pkvm_undo();
 		return;
 	}
 #endif
@@ -9958,8 +9958,14 @@ int __init vmx_init(void)
 
 	KVM_SANITY_CHECK_VM_STRUCT_SIZE(kvm_vmx);
 
-	if (!kvm_is_vmx_supported())
+	if (!kvm_is_vmx_supported()) {
+#ifdef CONFIG_PKVM_INTEL
+		/* pKVM initialization is not reached. */
+		if (enable_pkvm)
+			vmx_pkvm_undo();
+#endif
 		return -EOPNOTSUPP;
+	}
 
 	/*
 	 * Note, VMCS and eVMCS configuration only touch VMX knobs/variables,
