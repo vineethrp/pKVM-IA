@@ -539,6 +539,7 @@ int __init pkvm_prepare_iommus(const struct pkvm_iommu_info *infos,
 		struct intel_iommu *iommu = &iommus[i];
 		const struct pkvm_iommu_info *info = &infos[i];
 
+		iommu->idx = i;
 		iommu->reg_phys = info->reg_phys;
 		iommu->reg_size = info->reg_size;
 		iommu->cap = info->cap;
@@ -585,6 +586,7 @@ int pkvm_intel_iommu_init(void)
 		}
 
 		pkvm_spin_lock_init(&iommu->lock);
+		pkvm_spin_lock_init(&iommu->did_lock);
 		iommu->vgsts = readl(iommu->reg + DMAR_GSTS_REG);
 	}
 

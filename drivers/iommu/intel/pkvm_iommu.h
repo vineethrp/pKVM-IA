@@ -84,16 +84,15 @@ int pkvm_domain_map(void *root, int nid, unsigned long iova,
 int pkvm_domain_unmap(void *root, unsigned long iova, size_t size);
 int pkvm_context_mapping(struct intel_iommu *iommu,
 			 struct device_domain_info *info, u8 bus, u8 devfn,
-			 u64 root_gpa, u16 did);
+			 u64 root_gpa);
 int pkvm_context_clear(struct intel_iommu *iommu, u8 bus, u8 devfn);
 int pkvm_pasid_table_setup(struct intel_iommu *iommu,
 			   struct device_domain_info *info,
 			   u8 bus, u8 devfn);
 int pkvm_pasid_setup_fl(struct device_domain_info *info,
-			phys_addr_t fsptptr, u32 pasid, u16 did,
-			int flags);
+			phys_addr_t fsptptr, u32 pasid, int flags);
 int pkvm_pasid_setup_sl(struct device_domain_info *info,
-			phys_addr_t root, u32 pasid, u16 did);
+			phys_addr_t root, u32 pasid);
 int pkvm_pasid_teardown(struct device_domain_info *info, u32 pasid);
 #else
 extern unsigned int iommu_pglvl_mask;
@@ -138,12 +137,13 @@ pkvm_alloc_iommu_domain(struct intel_iommu *iommu, phys_addr_t root, u8 agaw,
 			bool use_first_level);
 struct dmar_domain *pkvm_get_iommu_domain_by_root(phys_addr_t root);
 struct dmar_domain *
-pkvm_get_iommu_domain(phys_addr_t root, u16 did,
-		      struct intel_iommu *iommu);
+pkvm_get_iommu_domain(phys_addr_t root, struct intel_iommu *iommu, u16 *did);
 struct dmar_domain *
 pkvm_find_iommu_domain(phys_addr_t root, u16 did,
 		       struct intel_iommu *iommu);
-void pkvm_put_iommu_domain(struct dmar_domain *domain);
+void __pkvm_put_iommu_domain(struct dmar_domain *domain);
+void pkvm_put_iommu_domain(struct dmar_domain *domain,
+			   struct intel_iommu *iommu);
 int pkvm_free_iommu_domain(phys_addr_t root,
 			   struct pkvm_memcache *teardown_mc);
 struct pkvm_device *
@@ -211,8 +211,7 @@ static inline int pkvm_domain_unmap(void *root, unsigned long iova,
 
 static inline int pkvm_context_mapping(struct intel_iommu *iommu,
 				       struct device_domain_info *info,
-				       u8 bus, u8 devfn, u64 root_gpa,
-				       u16 did)
+				       u8 bus, u8 devfn, u64 root_gpa)
 {
 	return -EOPNOTSUPP;
 }
@@ -232,14 +231,13 @@ static inline int pkvm_pasid_table_setup(struct intel_iommu *iommu,
 
 static inline int pkvm_pasid_setup_fl(struct device_domain_info *info,
 				      phys_addr_t fsptptr, u32 pasid,
-				      u16 did, int flags)
+				      int flags)
 {
 	return -EOPNOTSUPP;
 }
 
 static inline int pkvm_pasid_setup_sl(struct device_domain_info *info,
-				      phys_addr_t root, u32 pasid,
-				      u16 did)
+				      phys_addr_t root, u32 pasid)
 {
 	return -EOPNOTSUPP;
 }

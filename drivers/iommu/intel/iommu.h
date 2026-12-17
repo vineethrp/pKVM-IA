@@ -619,6 +619,8 @@ struct dmar_domain {
 	bool iotlb_sync_map;
 	atomic_t refcount;
 	unsigned int index;
+	/* Domain ID and entry count per IOMMU, indexed by iommu->idx. */
+	struct iommu_domain_info iommu_info[PKVM_MAX_IOMMUS];
 	struct hlist_node hnode;
 	pkvm_spinlock_t lock;
 	pkvm_spinlock_t cache_lock;
@@ -796,6 +798,7 @@ struct intel_iommu {
 	u16 segment;
 	bool scalable_mode;
 	int seq_id;
+	unsigned int idx;	/* Index in the hypervisor's IOMMU array. */
 	int agaw;
 	int msagaw;
 	struct q_inval _qi;
@@ -805,6 +808,9 @@ struct intel_iommu {
 	/* Page supplied by the host for a new context or PASID table. */
 	void *donation_page;
 	pkvm_spinlock_t lock;
+	/* Protects did_map and the iommu_info of every domain for this IOMMU. */
+	pkvm_spinlock_t did_lock;
+	DECLARE_BITMAP(did_map, PKVM_MAX_IOMMU_DOMAINS);
 };
 
 /* The caller must hold iommu->lock. */
@@ -967,8 +973,16 @@ static inline struct dmar_domain *to_dmar_domain(struct iommu_domain *dom)
 static inline u16
 domain_id_iommu(struct dmar_domain *domain, struct intel_iommu *iommu)
 {
-	struct iommu_domain_info *info =
-			xa_load(&domain->iommu_array, iommu->seq_id);
+	struct iommu_domain_info *info;
+
+	/*
+	 * Under pKVM, the hypervisor owns domain IDs and the host doesn't
+	 * track them.
+	 */
+	if (pkvm_enabled())
+		return 0;
+
+	info = xa_load(&domain->iommu_array, iommu->seq_id);
 
 	return info->did;
 }

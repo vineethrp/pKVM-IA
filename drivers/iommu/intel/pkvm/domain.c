@@ -141,27 +141,99 @@ __pkvm_get_iommu_domain(phys_addr_t root, bool take_ref)
 	return NULL;
 }
 
+/*
+ * Take a reference on the domain ID that @domain uses on @iommu, assigning
+ * one on the first attachment. The host has no say in the choice: VT-d tags
+ * its translation caches by domain ID, so two domains sharing an ID on one
+ * IOMMU would share cached translations and escape each other's
+ * invalidations.
+ */
+static int iommu_domain_get_did(struct intel_iommu *iommu,
+				struct dmar_domain *domain)
+{
+	struct iommu_domain_info *info = &domain->iommu_info[iommu->idx];
+	unsigned long ndids, bit;
+	u16 did;
+
+	ndids = min_t(unsigned long, cap_ndoms(iommu->cap) - IDA_START_DID,
+		      PKVM_MAX_IOMMU_DOMAINS);
+
+	pkvm_spin_lock(&iommu->did_lock);
+	if (!info->refcnt) {
+		bit = find_first_zero_bit(iommu->did_map, ndids);
+		if (bit >= ndids) {
+			pkvm_spin_unlock(&iommu->did_lock);
+			pkvm_err("iommu%d: out of domain IDs\n", iommu->seq_id);
+			return -ENOSPC;
+		}
+		__set_bit(bit, iommu->did_map);
+		info->iommu = iommu;
+		info->did = IDA_START_DID + bit;
+	}
+	info->refcnt++;
+	did = info->did;
+	pkvm_spin_unlock(&iommu->did_lock);
+
+	return did;
+}
+
+static void iommu_domain_put_did(struct intel_iommu *iommu,
+				 struct dmar_domain *domain)
+{
+	struct iommu_domain_info *info = &domain->iommu_info[iommu->idx];
+
+	pkvm_spin_lock(&iommu->did_lock);
+	if (WARN_ON_ONCE(!info->refcnt || info->iommu != iommu)) {
+		pkvm_spin_unlock(&iommu->did_lock);
+		return;
+	}
+	if (!--info->refcnt) {
+		__clear_bit(info->did - IDA_START_DID, iommu->did_map);
+		info->iommu = NULL;
+		info->did = 0;
+	}
+	pkvm_spin_unlock(&iommu->did_lock);
+}
+
+/*
+ * Get the domain for a new context or PASID entry on @iommu, together with
+ * the domain ID the entry must carry. A zero @root selects passthrough. The
+ * references are dropped with pkvm_put_iommu_domain() once the entry is gone
+ * or if it could not be programmed.
+ */
 struct dmar_domain *
-pkvm_get_iommu_domain(phys_addr_t root, u16 did,
-		      struct intel_iommu *iommu)
+pkvm_get_iommu_domain(phys_addr_t root, struct intel_iommu *iommu, u16 *did)
 {
 	struct dmar_domain *domain;
+	int ret;
 
-	if (did == FLPT_DEFAULT_DID) {
+	if (!root) {
 		domain = &passthrough_domain;
+		if (!domain_compatible(domain, iommu))
+			return NULL;
+		*did = FLPT_DEFAULT_DID;
 	} else {
 		pkvm_spin_lock(&iommu_domain_lock);
 		domain = __pkvm_get_iommu_domain(root, true);
 		pkvm_spin_unlock(&iommu_domain_lock);
-	}
+		if (!domain)
+			return NULL;
 
-	if (domain && !domain_compatible(domain, iommu)) {
-		pkvm_put_iommu_domain(domain);
-		domain = NULL;
+		if (!domain_compatible(domain, iommu)) {
+			__pkvm_put_iommu_domain(domain);
+			return NULL;
+		}
+
+		ret = iommu_domain_get_did(iommu, domain);
+		if (ret < 0) {
+			__pkvm_put_iommu_domain(domain);
+			return NULL;
+		}
+		*did = ret;
 	}
 
 	/* Caching mode may retain non-present second-stage translations. */
-	if (domain && !domain->use_first_level && cap_caching_mode(iommu->cap))
+	if (!domain->use_first_level && cap_caching_mode(iommu->cap))
 		WRITE_ONCE(domain->iotlb_sync_map, true);
 
 	return domain;
@@ -202,13 +274,22 @@ pkvm_find_iommu_domain(phys_addr_t root, u16 did,
 	return domain;
 }
 
-void pkvm_put_iommu_domain(struct dmar_domain *domain)
+/* Drop a reference taken by pkvm_get_iommu_domain_by_root(). */
+void __pkvm_put_iommu_domain(struct dmar_domain *domain)
 {
-	/* The static passthrough domain has a permanent lifetime. */
+	WARN_ON_ONCE(atomic_dec_if_positive(&domain->refcount) <= 0);
+}
+
+/* Drop the references a context or PASID entry on @iommu held on @domain. */
+void pkvm_put_iommu_domain(struct dmar_domain *domain,
+			   struct intel_iommu *iommu)
+{
+	/* The static passthrough domain has a permanent lifetime and ID. */
 	if (domain == &passthrough_domain)
 		return;
 
-	WARN_ON_ONCE(atomic_dec_if_positive(&domain->refcount) <= 0);
+	iommu_domain_put_did(iommu, domain);
+	__pkvm_put_iommu_domain(domain);
 }
 
 static void free_domain_memcache(struct dmar_domain *domain,
