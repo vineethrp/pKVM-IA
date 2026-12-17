@@ -1478,18 +1478,23 @@ out:
 	 * free for the early_alloc.
 	 */
 	pkvm_sym(pkvm_hyp) = NULL;
-	enable_pkvm = false;
-
-	/*
-	 * The early Intel IOMMU initialization was skipped because pKVM was
-	 * enabled in commandline. pKVM failed before deprivileging the host,
-	 * so restore the normal host IOMMU initialization. Report a failure
-	 * without hiding the original pKVM initialization error.
-	 */
-	if (pkvm_host_init_iommu())
-		pr_err("failed to initialize host IOMMU after pKVM init failure\n");
+	vmx_pkvm_undo();
 
 	return ret;
+}
+
+/*
+ * Undo what enabling pKVM changed in the boot flow when KVM cannot get to
+ * initialize pKVM, so that the system continues as a normal KVM host. For
+ * now, undoing includes unsetting enable_pkvm and the early Intel IOMMU
+ * initialization, which is skipped when pKVM is enabled.
+ */
+void __init vmx_pkvm_undo(void)
+{
+	enable_pkvm = false;
+
+	if (pkvm_host_init_iommu())
+		pr_err("failed to initialize host IOMMU without pKVM\n");
 }
 
 MODULE_LICENSE("GPL");
