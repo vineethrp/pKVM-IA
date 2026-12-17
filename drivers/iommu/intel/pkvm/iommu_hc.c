@@ -238,7 +238,7 @@ static int iommu_pasid_setup_fl(struct pasid_setup_fl_data *data)
 	struct device_domain_info info = { 0 };
 	struct dmar_domain *domain;
 	phys_addr_t fsptptr;
-	int ret;
+	int flags = 0, level, ret;
 
 	if (!iommu || !iommu->root_entry)
 		return -EINVAL;
@@ -251,9 +251,11 @@ static int iommu_pasid_setup_fl(struct pasid_setup_fl_data *data)
 		return -EPERM;
 	}
 
-	if (data->flags & ~(PASID_FLAG_FL5LP | PASID_FLAG_PAGE_SNOOP |
-			    PASID_FLAG_PWSNP))
+	if (data->force_snoop && !ecap_sc_support(iommu->ecap)) {
+		pkvm_err("%s: iommu%d does not support snoop control\n",
+			 __func__, iommu->seq_id);
 		return -EINVAL;
+	}
 
 	fsptptr = pkvm_host_gpa_to_phys(data->fsptptr_gpa);
 	if (!fsptptr || !PAGE_ALIGNED(fsptptr))
@@ -275,11 +277,34 @@ static int iommu_pasid_setup_fl(struct pasid_setup_fl_data *data)
 		return -EINVAL;
 	}
 
+	ret = -EINVAL;
+	if (!domain->use_first_level) {
+		pkvm_err("%s: Domain[pgd:%llx] does not use first-level translation\n",
+			 __func__, domain->root_pa);
+		goto put_domain;
+	}
+
+	level = agaw_to_level(domain->agaw);
+	if (level != 4 && level != 5) {
+		pkvm_err("%s: Domain has invalid level %d\n",
+			 __func__, level);
+		goto put_domain;
+	}
+
 	pkvm_dbg("%s: dev[%x:%x], pasid: %x, fsptptr_gpa: %llx, did: %d\n", __func__,
 		 data->bus, data->devfn, data->pasid, data->fsptptr_gpa, data->did);
+
+	if (data->force_snoop)
+		flags |= PASID_FLAG_PAGE_SNOOP;
+	if (level == 5)
+		flags |= PASID_FLAG_FL5LP;
+	/* Scalable mode is required above, so SMPWC decides walk snooping. */
+	if (ecap_smpwc(iommu->ecap))
+		flags |= PASID_FLAG_PWSNP;
 	ret = intel_pasid_setup_first_level(iommu, &info, domain, fsptptr,
-					    data->pasid, data->did,
-					    data->flags);
+					    data->pasid, data->did, flags);
+
+put_domain:
 	if (ret)
 		pkvm_put_iommu_domain(domain);
 
