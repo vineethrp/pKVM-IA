@@ -376,7 +376,7 @@ int pkvm_pasid_setup_fl(struct device_domain_info *info,
 	data->phys = iommu->reg_phys;
 	data->fsptptr_gpa = fsptptr;
 	data->pasid = pasid;
-	data->flags = flags;
+	data->force_snoop = !!(flags & PASID_FLAG_PAGE_SNOOP);
 	data->segment = info->segment;
 	data->did = did;
 	data->bus = info->bus;

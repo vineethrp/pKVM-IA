@@ -300,7 +300,7 @@ static int iommu_pasid_setup_fl(struct pasid_setup_fl_data *data)
 	struct device_domain_info info = {};
 	struct dmar_domain *domain;
 	phys_addr_t fsptptr;
-	int ret;
+	int flags = 0, level, ret;
 
 	if (!iommu || !iommu->root_entry || !sm_supported(iommu))
 		return -EINVAL;
@@ -308,8 +308,8 @@ static int iommu_pasid_setup_fl(struct pasid_setup_fl_data *data)
 	if (data->did == FLPT_DEFAULT_DID)
 		return -EPERM;
 
-	if (data->flags & ~(PASID_FLAG_FL5LP | PASID_FLAG_PAGE_SNOOP |
-			    PASID_FLAG_PWSNP))
+	/* PGSNP is reserved when the IOMMU has no snoop control. */
+	if (data->force_snoop && !ecap_sc_support(iommu->ecap))
 		return -EINVAL;
 
 	fsptptr = pkvm_host_gpa_to_phys(data->fsptptr_gpa);
@@ -325,13 +325,33 @@ static int iommu_pasid_setup_fl(struct pasid_setup_fl_data *data)
 	info.devfn = data->devfn;
 	info.iommu = iommu;
 
+	/*
+	 * The walk depth must come from the domain the hypervisor validated,
+	 * never from the host: a mismatch makes the IOMMU read a page at the
+	 * wrong level as a page table.
+	 */
+	ret = -EINVAL;
+	if (!domain->use_first_level)
+		goto out_put_domain;
+
+	level = agaw_to_level(domain->agaw);
+	if (level != 4 && level != 5)
+		goto out_put_domain;
+
+	if (level == 5)
+		flags |= PASID_FLAG_FL5LP;
+	if (data->force_snoop)
+		flags |= PASID_FLAG_PAGE_SNOOP;
+	/* Scalable mode is required above, so SMPWC decides walk snooping. */
+	if (ecap_smpwc(iommu->ecap))
+		flags |= PASID_FLAG_PWSNP;
+
 	ret = accept_page_donation(iommu, &data->donation_page_gpa);
 	if (ret)
 		goto out_put_domain;
 
 	ret = intel_pasid_setup_first_level(iommu, &info, domain, fsptptr,
-					    data->pasid, data->did,
-					    data->flags);
+					    data->pasid, data->did, flags);
 	if (!ret)
 		return 0;
 
