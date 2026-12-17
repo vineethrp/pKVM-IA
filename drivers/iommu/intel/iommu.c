@@ -2574,6 +2574,27 @@ static __init void tboot_force_iommu(void)
 	no_iommu = 0;
 }
 
+/*
+ * pKVM cannot guarantee memory protection without DMA remapping, and the host
+ * cannot be reprivileged by the time this runs, so the IOMMU is mandatory, as
+ * it is for tboot.
+ */
+static __init void pkvm_force_iommu(void)
+{
+	if (!pkvm_enabled())
+		return;
+
+	if (!dmar_can_force_on(DMAR_FORCEON_PKVM))
+		panic("pKVM: Failed to force IOMMU on\n");
+
+	if (dmar_policy_off())
+		pr_warn("Forcing Intel-IOMMU to enabled for pKVM\n");
+
+	/* No concurrent access to dmar_policy at this point. */
+	dmar_policy = DMAR_FORCE_ON;
+	no_iommu = 0;
+}
+
 int __init intel_iommu_init(void)
 {
 	int ret = -ENODEV;
@@ -2581,10 +2602,11 @@ int __init intel_iommu_init(void)
 	struct intel_iommu *iommu;
 
 	/*
-	 * Intel IOMMU is required for a TXT/tboot launch or platform
+	 * Intel IOMMU is required for a TXT/tboot launch, pKVM or platform
 	 * opt in, so enforce that.
 	 */
 	tboot_force_iommu();
+	pkvm_force_iommu();
 	if (!dmar_policy_force_on())
 		platform_optin_force_iommu();
 

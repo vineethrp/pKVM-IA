@@ -939,6 +939,10 @@ dmar_validate_one_drhd(struct acpi_dmar_header *entry, void *arg)
  *   composing DMA attacks. force_on is permitted only if dmar policy is
  *   off by build configurations (CONFIG_INTEL_IOMMU_DEFAULT_ON=off).
  *
+ * - DMAR_FORCEON_PKVM: pKVM cannot guarantee memory protection without
+ *   DMA remapping. Like tboot, force_on is permitted against user opts and
+ *   weaker off policies, but not when firmware forces DMA remapping off.
+ *
  * In a nutshell, "trusted boot environment" is considered stronger than
  * "user choices", which in turn is stronger than "platform opt-in hint".
  * But they are all meaningless when it's forced off by "firmware".
@@ -949,6 +953,7 @@ bool dmar_can_force_on(enum dmar_force_on force_on)
 
 	switch (force_on) {
 	case DMAR_FORCEON_TBOOT:
+	case DMAR_FORCEON_PKVM:
 		level = DMAR_USER_OFF;
 		break;
 	case DMAR_FORCEON_PLATFORM:
@@ -970,6 +975,9 @@ static bool dmar_required(void)
 
 	if (!intel_iommu_tboot_noforce && tboot_enabled())
 		return dmar_can_force_on(DMAR_FORCEON_TBOOT);
+
+	if (enable_pkvm)
+		return dmar_can_force_on(DMAR_FORCEON_PKVM);
 
 	if (dmar_platform_optin())
 		return dmar_can_force_on(DMAR_FORCEON_PLATFORM);
