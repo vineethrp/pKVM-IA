@@ -1356,7 +1356,8 @@ static inline bool ecmd_has_pmu_essential(struct intel_iommu *iommu)
 
 enum dmar_force_on {
 	DMAR_FORCEON_PLATFORM,
-	DMAR_FORCEON_TBOOT
+	DMAR_FORCEON_TBOOT,
+	DMAR_FORCEON_PKVM
 };
 
 /*
