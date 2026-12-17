@@ -48,7 +48,7 @@ int pkvm_iommu_clear_ce(struct clear_ce_data *data)
 	pkvm_dbg("%s: dev[%x:%x]\n", __func__, data->bus, data->devfn);
 	ret = domain_context_clear_one(&info, data->bus, data->devfn, &domain);
 	if (!ret && domain)
-		pkvm_put_iommu_domain(domain);
+		pkvm_put_iommu_domain(domain, iommu);
 
 	return ret;
 }
@@ -76,12 +76,27 @@ static int accept_page_donation(struct intel_iommu *iommu, u64 *donation_page_gp
 	return 0;
 }
 
+/* A zero root selects passthrough; anything else must be a domain root. */
+static int domain_root_from_gpa(u64 root_gpa, phys_addr_t *root)
+{
+	*root = 0;
+	if (!root_gpa)
+		return 0;
+
+	*root = pkvm_host_gpa_to_phys(root_gpa);
+	if (!*root || !PAGE_ALIGNED(*root))
+		return -EINVAL;
+
+	return 0;
+}
+
 static int iommu_set_lm_ce(struct set_lm_ce_data *data)
 {
 	struct intel_iommu *iommu = iommu_from_phys(data->phys);
 	struct device_domain_info info = { 0 };
 	struct dmar_domain *domain;
 	phys_addr_t root;
+	u16 did = 0;
 	int ret;
 
 	if (!iommu || !iommu->root_entry)
@@ -89,6 +104,10 @@ static int iommu_set_lm_ce(struct set_lm_ce_data *data)
 
 	if (sm_supported(iommu))
 		return -EINVAL;
+
+	ret = domain_root_from_gpa(data->root_gpa, &root);
+	if (ret)
+		return ret;
 
 	info.segment = data->segment;
 	info.bus = data->bus;
@@ -102,8 +121,7 @@ static int iommu_set_lm_ce(struct set_lm_ce_data *data)
 	if (ret)
 		return ret;
 
-	root = pkvm_host_gpa_to_phys(data->root_gpa);
-	domain = pkvm_get_iommu_domain(root, data->did, iommu);
+	domain = pkvm_get_iommu_domain(root, iommu, &did);
 	if (!domain) {
 		pkvm_err("%s: Failed to locate domain with root_gpa: %llx\n",
 			 __func__, data->root_gpa);
@@ -111,15 +129,15 @@ static int iommu_set_lm_ce(struct set_lm_ce_data *data)
 	}
 	if (domain->use_first_level) {
 		pkvm_err("%s: Domain has use_first_level set, expected SL\n", __func__);
-		pkvm_put_iommu_domain(domain);
+		pkvm_put_iommu_domain(domain, iommu);
 		return -EINVAL;
 	}
 
 	pkvm_dbg("%s: dev[%x:%x], did: %d, pgd: %llx, agaw: %d\n", __func__,
-		 data->bus, data->devfn, data->did, domain->root_pa, domain->agaw);
-	ret = domain_context_mapping_one(domain, &info, data->did);
+		 data->bus, data->devfn, did, domain->root_pa, domain->agaw);
+	ret = domain_context_mapping_one(domain, &info, did);
 	if (ret) {
-		pkvm_put_iommu_domain(domain);
+		pkvm_put_iommu_domain(domain, iommu);
 		/*
 		 * If entry already exists, the host expects
 		 * the hypercall to succeed.
@@ -239,6 +257,7 @@ static int iommu_pasid_setup_fl(struct pasid_setup_fl_data *data)
 	struct dmar_domain *domain;
 	phys_addr_t fsptptr;
 	int flags = 0, level, ret;
+	u16 did = 0;
 
 	if (!iommu || !iommu->root_entry)
 		return -EINVAL;
@@ -246,7 +265,7 @@ static int iommu_pasid_setup_fl(struct pasid_setup_fl_data *data)
 	if (!sm_supported(iommu))
 		return -EINVAL;
 
-	if (data->did == FLPT_DEFAULT_DID) {
+	if (!data->fsptptr_gpa) {
 		pkvm_err("%s: First-level setup not allowed for passthrough\n", __func__);
 		return -EPERM;
 	}
@@ -270,7 +289,7 @@ static int iommu_pasid_setup_fl(struct pasid_setup_fl_data *data)
 	if (ret)
 		return ret;
 
-	domain = pkvm_get_iommu_domain(fsptptr, data->did, iommu);
+	domain = pkvm_get_iommu_domain(fsptptr, iommu, &did);
 	if (!domain) {
 		pkvm_err("%s: Failed to locate domain with pgd_gpa: %llx\n",
 			 __func__, data->fsptptr_gpa);
@@ -292,7 +311,7 @@ static int iommu_pasid_setup_fl(struct pasid_setup_fl_data *data)
 	}
 
 	pkvm_dbg("%s: dev[%x:%x], pasid: %x, fsptptr_gpa: %llx, did: %d\n", __func__,
-		 data->bus, data->devfn, data->pasid, data->fsptptr_gpa, data->did);
+		 data->bus, data->devfn, data->pasid, data->fsptptr_gpa, did);
 
 	if (data->force_snoop)
 		flags |= PASID_FLAG_PAGE_SNOOP;
@@ -302,11 +321,11 @@ static int iommu_pasid_setup_fl(struct pasid_setup_fl_data *data)
 	if (ecap_smpwc(iommu->ecap))
 		flags |= PASID_FLAG_PWSNP;
 	ret = intel_pasid_setup_first_level(iommu, &info, domain, fsptptr,
-					    data->pasid, data->did, flags);
+					    data->pasid, did, flags);
 
 put_domain:
 	if (ret)
-		pkvm_put_iommu_domain(domain);
+		pkvm_put_iommu_domain(domain, iommu);
 
 	return ret;
 }
@@ -325,6 +344,7 @@ static int iommu_pasid_setup_sl(struct pasid_setup_sl_data *data)
 	struct device_domain_info info = { 0 };
 	struct dmar_domain *domain;
 	phys_addr_t root;
+	u16 did = 0;
 	int ret;
 
 	if (!iommu || !iommu->root_entry)
@@ -333,15 +353,9 @@ static int iommu_pasid_setup_sl(struct pasid_setup_sl_data *data)
 	if (!sm_supported(iommu))
 		return -EINVAL;
 
-	if (data->did == FLPT_DEFAULT_DID) {
-		if (data->root_gpa)
-			return -EINVAL;
-		root = 0;
-	} else {
-		root = pkvm_host_gpa_to_phys(data->root_gpa);
-		if (!root || !PAGE_ALIGNED(root))
-			return -EINVAL;
-	}
+	ret = domain_root_from_gpa(data->root_gpa, &root);
+	if (ret)
+		return ret;
 
 	info.segment = data->segment;
 	info.bus = data->bus;
@@ -352,7 +366,7 @@ static int iommu_pasid_setup_sl(struct pasid_setup_sl_data *data)
 	if (ret)
 		return ret;
 
-	domain = pkvm_get_iommu_domain(root, data->did, iommu);
+	domain = pkvm_get_iommu_domain(root, iommu, &did);
 	if (!domain) {
 		pkvm_err("%s: Failed to locate domain with root_gpa: %llx\n",
 			 __func__, data->root_gpa);
@@ -360,17 +374,17 @@ static int iommu_pasid_setup_sl(struct pasid_setup_sl_data *data)
 	}
 	if (domain->use_first_level) {
 		pkvm_err("%s: Domain has use_first_level set, expected SL\n", __func__);
-		pkvm_put_iommu_domain(domain);
+		pkvm_put_iommu_domain(domain, iommu);
 		return -EINVAL;
 	}
 
 	pkvm_dbg("%s: dev[%x:%x], pasid: %x, root_gpa: %llx, did: %d\n", __func__,
-		 data->bus, data->devfn, data->pasid, data->root_gpa, data->did);
+		 data->bus, data->devfn, data->pasid, data->root_gpa, did);
 
-	ret = intel_pasid_setup_second_level(iommu, domain, &info,
-					     data->did, data->pasid);
+	ret = intel_pasid_setup_second_level(iommu, domain, &info, did,
+					     data->pasid);
 	if (ret)
-		pkvm_put_iommu_domain(domain);
+		pkvm_put_iommu_domain(domain, iommu);
 
 	return ret;
 }
@@ -417,7 +431,7 @@ int pkvm_iommu_pasid_teardown(struct pasid_teardown_data *data)
 	ret = intel_pasid_tear_down_entry(iommu, device, data->pasid, false,
 					  &domain);
 	if (!ret && domain)
-		pkvm_put_iommu_domain(domain);
+		pkvm_put_iommu_domain(domain, iommu);
 
 out_unlock:
 	pkvm_spin_unlock(&iommu->lock);
@@ -474,7 +488,7 @@ static int iommu_domain_map(struct iommu_domain_map_data *data)
 				     data->size, data->prot,
 				     &data->mc);
 	pkvm_spin_unlock(&domain->lock);
-	pkvm_put_iommu_domain(domain);
+	__pkvm_put_iommu_domain(domain);
 
 	return ret;
 }
@@ -504,7 +518,7 @@ int pkvm_iommu_domain_unmap(u64 root_gpa, unsigned long iova, size_t size)
 	pkvm_spin_lock(&domain->lock);
 	ret = pkvm_iommu_pgtable_unmap(domain, iova, size);
 	pkvm_spin_unlock(&domain->lock);
-	pkvm_put_iommu_domain(domain);
+	__pkvm_put_iommu_domain(domain);
 
 	return ret;
 }

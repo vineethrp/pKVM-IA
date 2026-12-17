@@ -1109,6 +1109,10 @@ int domain_attach_iommu(struct dmar_domain *domain, struct intel_iommu *iommu)
 	if (domain->domain.type == IOMMU_DOMAIN_SVA)
 		return 0;
 
+	/* Under pKVM, the hypervisor owns domain ID allocation. */
+	if (pkvm_enabled())
+		return 0;
+
 	info = kzalloc_obj(*info);
 	if (!info)
 		return -ENOMEM;
@@ -1152,6 +1156,10 @@ void domain_detach_iommu(struct dmar_domain *domain, struct intel_iommu *iommu)
 	struct iommu_domain_info *info;
 
 	if (domain->domain.type == IOMMU_DOMAIN_SVA)
+		return;
+
+	/* Under pKVM, the hypervisor owns domain ID allocation. */
+	if (pkvm_enabled())
 		return;
 
 	guard(mutex)(&iommu->did_lock);
@@ -1273,7 +1281,7 @@ root_ready:
 		bus, PCI_SLOT(devfn), PCI_FUNC(devfn));
 
 	if (pkvm_enabled()) {
-		ret = pkvm_context_mapping(iommu, info, bus, devfn, root, did);
+		ret = pkvm_context_mapping(iommu, info, bus, devfn, root);
 		if (ret)
 			pr_err("%s: iommu%d: pkvm_context_mapping failed(err=%d)\n",
 			       __func__, iommu->seq_id, ret);
@@ -1308,7 +1316,11 @@ root_ready:
 			goto out_unlock;
 		}
 
-		ret = -EEXIST;
+		/*
+		 * A present entry is only acceptable if DID in the context
+		 * entry is same as the @domain's DID.
+		 */
+		ret = context_domain_id(context) == did ? -EEXIST : -EBUSY;
 		goto out_unlock;
 	}
 
@@ -4410,8 +4422,7 @@ static int context_setup_pass_through(struct device *dev, u8 bus, u8 devfn)
 	int ret;
 
 	if (pkvm_enabled()) {
-		ret = pkvm_context_mapping(iommu, info, bus, devfn, 0,
-					   FLPT_DEFAULT_DID);
+		ret = pkvm_context_mapping(iommu, info, bus, devfn, 0);
 		if (ret) {
 			pr_err("%s: iommu%d: pkvm_context_mapping failed(err=%d)\n",
 			       __func__, iommu->seq_id, ret);

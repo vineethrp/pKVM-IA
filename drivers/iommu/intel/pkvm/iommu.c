@@ -519,6 +519,7 @@ int __init pkvm_prepare_iommus(const struct intel_iommu_info *infos,
 		struct intel_iommu *iommu = &iommus[i];
 		const struct intel_iommu_info *info = &infos[i];
 
+		iommu->idx = i;
 		iommu->reg_phys = info->reg_phys;
 		iommu->reg_size = info->reg_size;
 		iommu->cap = info->cap;
@@ -554,6 +555,7 @@ static int iommu_init(struct intel_iommu *iommu)
 	}
 
 	pkvm_spin_lock_init(&iommu->lock);
+	pkvm_spin_lock_init(&iommu->did_lock);
 
 	/*
 	 * Take a snapshot of GSTS. GCMD updates will be handled by pKVM and

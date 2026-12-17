@@ -194,7 +194,7 @@ int pkvm_context_clear(struct intel_iommu *iommu, u8 bus, u8 devfn)
 }
 
 int pkvm_context_mapping(struct intel_iommu *iommu, struct device_domain_info *info,
-			 u8 bus, u8 devfn, u64 root_gpa, u16 did)
+			 u8 bus, u8 devfn, u64 root_gpa)
 {
 	union pkvm_hc_data d = { 0 };
 	struct set_lm_ce_data *data = &d.iommu_set_lm_ce.in;
@@ -203,7 +203,6 @@ int pkvm_context_mapping(struct intel_iommu *iommu, struct device_domain_info *i
 	data->phys = iommu->reg_phys;
 	data->root_gpa = root_gpa;
 	data->segment = iommu->segment;
-	data->did = did;
 	data->bus = bus;
 	data->devfn = devfn;
 	data->ats_qdep = info ? info->ats_qdep : 0;
@@ -277,7 +276,7 @@ int pkvm_pasid_table_setup(struct intel_iommu *iommu, struct device_domain_info 
 }
 
 int pkvm_pasid_setup_fl(struct device_domain_info *info, phys_addr_t fsptptr,
-			u32 pasid, u16 did, int flags)
+			u32 pasid, int flags)
 {
 	union pkvm_hc_data d = { 0 };
 	struct pasid_setup_fl_data *data = &d.iommu_pasid_setup_fl.in;
@@ -289,7 +288,6 @@ int pkvm_pasid_setup_fl(struct device_domain_info *info, phys_addr_t fsptptr,
 	data->pasid = pasid;
 	data->force_snoop = !!(flags & PASID_FLAG_PAGE_SNOOP);
 	data->segment = info->segment;
-	data->did = did;
 	data->bus = info->bus;
 	data->devfn = info->devfn;
 
@@ -315,7 +313,7 @@ int pkvm_pasid_setup_fl(struct device_domain_info *info, phys_addr_t fsptptr,
 }
 
 int pkvm_pasid_setup_sl(struct device_domain_info *info, phys_addr_t ssptptr,
-			u32 pasid, u16 did)
+			u32 pasid)
 {
 	union pkvm_hc_data d = { 0 };
 	struct pasid_setup_sl_data *data = &d.iommu_pasid_setup_sl.in;
@@ -326,7 +324,6 @@ int pkvm_pasid_setup_sl(struct device_domain_info *info, phys_addr_t ssptptr,
 	data->root_gpa = ssptptr;
 	data->pasid = pasid;
 	data->segment = info->segment;
-	data->did = did;
 	data->bus = info->bus;
 	data->devfn = info->devfn;
 

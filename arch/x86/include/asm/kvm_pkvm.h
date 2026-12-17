@@ -69,7 +69,6 @@ struct set_lm_ce_data {
 	u64 root_gpa;
 	u64 donation_page_gpa;
 	u16 segment;
-	u16 did;
 	u8 bus;
 	u8 devfn;
 	u8 ats_qdep;
@@ -98,7 +97,6 @@ struct pasid_setup_fl_data {
 	u64 donation_page_gpa;
 	u32 pasid;
 	u16 segment;
-	u16 did;
 	u8 bus;
 	u8 devfn;
 	u8 force_snoop:1;
@@ -110,7 +108,6 @@ struct pasid_setup_sl_data {
 	u64 donation_page_gpa;
 	u32 pasid;
 	u16 segment;
-	u16 did;
 	u8 bus;
 	u8 devfn;
 };
